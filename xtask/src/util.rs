@@ -346,6 +346,7 @@ pub fn excluded(name: &str) -> bool {
         ".git"
             | ".worktrees"
             | ".superpowers"
+            | "_arquivo"
             | "target"
             | "dist"
             | "node_modules"
@@ -549,6 +550,23 @@ mod tests {
         fs::write(temp.path().join("update.pub"), b"public fixture").unwrap();
         let paths = files(temp.path()).unwrap();
         assert_eq!(paths, vec![temp.path().join("update.pub")]);
+    }
+    #[test]
+    fn doc_scan_skips_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("_arquivo/old")).unwrap();
+        fs::write(temp.path().join("_arquivo/old/notes.md"), b"not a spec").unwrap();
+        fs::write(temp.path().join("SPEC.md"), b"# Spec").unwrap();
+
+        assert_eq!(
+            doc_files(temp.path()).unwrap(),
+            vec![temp.path().join("SPEC.md")]
+        );
+        assert!(
+            !files(temp.path())
+                .unwrap()
+                .contains(&temp.path().join("_arquivo/old/notes.md"))
+        );
     }
     #[test]
     fn doc_scan_skips_claude_but_generic_walk_keeps_it() {
