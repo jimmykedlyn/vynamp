@@ -42,15 +42,15 @@ pode ter `Given`/`When` em `PENDENTE`; qualquer outra não). Quem leva uma TASK 
 
 | Agente | Onde vive | Modelo | Effort |
 |---|---|---|---|
-| orquestrador | sessão principal (regras no `AGENTS.md`) | `claude-opus-5-5` | medium |
+| orquestrador | sessão principal (regras no `AGENTS.md`) | `claude-opus-5-5` | high |
 | implementador | `.claude/agents/implementador.md` | `claude-opus-5-5` | high |
-| checador | `.claude/agents/checador.md` | `claude-sonnet-5-5` | medium |
-| revisor | `.claude/agents/revisor.md` | `claude-sonnet-5-5` | high |
-| integrador | `.claude/agents/integrador.md` | `claude-sonnet-5-5` | medium |
+| checador | `.claude/agents/checador.md` | `claude-sonnet-5` | medium |
+| revisor | `.claude/agents/revisor.md` | `claude-sonnet-5` | high |
+| integrador | `.claude/agents/integrador.md` | `claude-sonnet-5` | medium |
 
 O orquestrador é a sessão principal porque subagentes não chamam subagentes. A tabela
-original do mantenedor pedia `claude-sonnet-5` para o checador; o ID não existe, e foi
-trocado por `claude-sonnet-5-5`.
+original do mantenedor pedia `claude-sonnet-5` para o checador; a configuração agora usa
+esse ID explicitamente nos papéis operacionais.
 
 ### 3. Merge pelo integrador
 

@@ -2,7 +2,7 @@
 name: revisor
 description: Revisa o diff de uma TASK em contexto limpo, sem ter participado da
   implementacao. Use depois do checador passar, antes do integrador abrir o PR.
-model: claude-sonnet-5-5
+model: claude-sonnet-5
 effort: high
 tools: Read, Grep, Glob, Bash
 ---

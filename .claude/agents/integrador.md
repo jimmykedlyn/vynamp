@@ -2,7 +2,7 @@
 name: integrador
 description: Empurra a branch revisada, abre o PR com evidencia, espera o CI Gate e faz
   o merge em develop sob as condicoes da ADR-019. Use depois do revisor aprovar.
-model: claude-sonnet-5-5
+model: claude-sonnet-5
 effort: medium
 tools: Bash, Read, Grep, Glob
 ---
