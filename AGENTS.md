@@ -302,11 +302,11 @@ tipo de TASK, e decidir que "dessa vez não precisa" não é papel da sessão pr
 
 | Agente | Onde vive | Modelo | Effort | Edita código | Mergeia |
 |---|---|---|---|---|---|
-| orquestrador | sessão principal | `claude-opus-5-5` | medium | não | não |
+| orquestrador | sessão principal | `claude-opus-5-5` | high | não | não |
 | implementador | `.claude/agents/implementador.md` | `claude-opus-5-5` | high | sim | não |
-| checador | `.claude/agents/checador.md` | `claude-sonnet-5-5` | medium | não | não |
-| revisor | `.claude/agents/revisor.md` | `claude-sonnet-5-5` | high | não | não |
-| integrador | `.claude/agents/integrador.md` | `claude-sonnet-5-5` | medium | não | sim, só `develop` |
+| checador | `.claude/agents/checador.md` | `claude-sonnet-5` | medium | não | não |
+| revisor | `.claude/agents/revisor.md` | `claude-sonnet-5` | high | não | não |
+| integrador | `.claude/agents/integrador.md` | `claude-sonnet-5` | medium | não | sim, só `develop` |
 
 O orquestrador é a sessão principal porque subagente não chama subagente. Modelo e
 `effort` dos subagentes estão no frontmatter de cada definição; esta tabela e o frontmatter

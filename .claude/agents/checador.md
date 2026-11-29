@@ -2,7 +2,7 @@
 name: checador
 description: Roda fmt, clippy, testes e machete, e devolve so passou/falhou com a linha
   exata do erro. Use depois de cada implementacao, antes da revisao.
-model: claude-sonnet-5-5
+model: claude-sonnet-5
 effort: medium
 tools: Bash, Read
 ---
