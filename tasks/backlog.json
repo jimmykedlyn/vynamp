@@ -395,7 +395,7 @@
       "repo": "vynamp-decode",
       "acceptance_ready": true,
       "deliverable": "Adapter Opus CELT-only fullband em Ogg.",
-      "acceptance": "SNR >= 90 dB contra a referência (tolerância explícita para lossy); `frames()` devolve a contagem bruta do manifesto (antes de pre-skip); seek para o frame da metade cai no slice esperado",
+      "acceptance": "SNR >= 90 dB contra o PCM trimado de `ref.wav` (tolerância explícita para lossy); `Track::frames` devolve os frames brutos declarados pelo contêiner, `Track::delay` devolve o pre-skip e `Track::padding` devolve o end trim, inclusive o eventual trim inferido pelos spans do último pacote no EOS; `Reader::frames()` e `position()` contam a timeline trimada (`frames - delay - padding`), e o seek público recebe o frame trimado da metade e cai no slice esperado",
       "qa": [
         "QA-015"
       ],
