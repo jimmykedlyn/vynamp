@@ -86,6 +86,7 @@ Versão 0.8.1 · 2026-11-07 · Markdown de produto, tooling, bootstrap e evidên
 - [ADR-022 — API GraphQL do GitHub liberada](adr/ADR-022-graphql-liberado.md) — adr/ADR-022-graphql-liberado.md
 - [ADR-023 — andamento das TASKs em GitHub Issues e Projects](adr/ADR-023-andamento-no-github.md) — adr/ADR-023-andamento-no-github.md
 - [ADR-024 — o orquestrador devolve a próxima TASK ao integrar](adr/ADR-024-proxima-task-ao-integrar.md) — adr/ADR-024-proxima-task-ao-integrar.md
+- [ADR-025 — Opus e demuxer Ogg compartilhado](adr/ADR-025-opus-and-shared-ogg.md) — adr/ADR-025-opus-and-shared-ogg.md
 - [Engine de áudio e invariantes](reference/audio/01-engine.md) — reference/audio/01-engine.md
 
 - [Matriz de formatos, codecs e tags](reference/audio/02-formats.md) — reference/audio/02-formats.md
