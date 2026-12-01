@@ -1,8 +1,8 @@
 # ADR-025 — Opus e demuxer Ogg compartilhado
 
-- **Status:** Proposta
+- **Status:** Aceita
 - **Data:** 2026-11-30
-- **Decisor:** a definir
+- **Decisor:** jimmykedlyn
 
 ## Contexto
 
