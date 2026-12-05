@@ -837,6 +837,7 @@ fn guard_accepts_task_branch_named_by_the_notion_id_only() {
         "task/task-e02-04",
         "task/TASK-E1-05",
         "task/TASK-E01-06-x",
+        "task/TASK-CI-٠٣",
     ] {
         ok(f.git(&["switch", "-c", bad]));
         assert!(
