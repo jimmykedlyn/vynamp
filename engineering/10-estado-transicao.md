@@ -14,17 +14,17 @@ seção 2 são resolvidos pela migração, que deriva o estado do GitHub (seçã
 
 | Fonte | TASKs | Observação |
 |---|---|---|
-| `tasks/backlog.json` | 216 | 213 nos épicos + `TASK-CI-01/02/03` |
-| Índices de épico | 213 | 14 `implemented`, 199 `planned` |
+| `tasks/backlog.json` | 222 | 219 nos épicos + `TASK-CI-01/02/03` |
+| Índices de épico | 215 | 14 `implemented`, 201 `planned`; faltam `E01-11/12/13/14` e há 5 estados desatualizados |
 | Notion | 200 | 6 com `Entregue` |
 
-As 13 TASKs dos épicos que faltam no Notion são todas `implemented` (`E01-01/02/04`,
-`E02-11`, `E04-02`, `E11-01/03`, `E15-03`, `E19-01/02/04/05/06`). Somadas a `CI-01/02`, dão
-as 15 que a migração deixou de fora de propósito. Módulo e fase batem entre Notion e
-épicos em todas as 200.
+As 19 TASKs implementadas dos épicos que faltam no Notion são (`E01-01/02/04`,
+`E02-11/12`, `E04-02`, `E10-01`, `E11-01/02/03`, `E15-01/02/03/04`,
+`E19-01/02/04/05/06`). Somadas a `CI-01/02`, dão as 21 que a migração deixou de fora de
+propósito. O Project contém as 200 TASKs `planned` da base migrada em `origin/develop`; a TASK-CI-03 foi adicionada depois e ainda não está no Project.
 
-Distribuição por módulo (épicos): `vynamp-player` 98, `vynamp` 57, `vynamp-decode` 17,
-`vynamp-encode` 16, `vynamp-engine` 15, `vynamp-output` 6, `vynamp-converter` 2,
+Distribuição por módulo (épicos): `vynamp-player` 99, `vynamp` 57, `vynamp-decode` 21,
+`vynamp-encode` 16, `vynamp-engine` 16, `vynamp-output` 6, `vynamp-converter` 2,
 `vynamp-dsp` 1, `vynamp-restore` 1.
 
 ## 2. Inconsistências a corrigir
