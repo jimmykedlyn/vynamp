@@ -7,14 +7,14 @@ Cada item tem um critério de saída: cumprido, o item sai daqui.
 As seções 1–3 retratam a base do Notion antes da migração. Os itens marcados "Notion" na
 seção 2 são resolvidos pela migração, que deriva o estado do GitHub (seção 6).
 
-**Conferido em 2026-11-22**, lendo a base TASKs do Notion (pelo MCP) e os 21 índices de
-épico (`E01.md`…`E21.md`).
+**Base local conferida em 2026-12-05**, lendo os 21 índices de épico (`E01.md`…`E21.md`) e
+`tasks/backlog.json`. O estado atual da migração está registrado na seção 6.
 
 ## 1. Números
 
 | Fonte | TASKs | Observação |
 |---|---|---|
-| `tasks/backlog.json` | 215 | 213 nos épicos + `TASK-CI-01/02` |
+| `tasks/backlog.json` | 216 | 213 nos épicos + `TASK-CI-01/02/03` |
 | Índices de épico | 213 | 14 `implemented`, 199 `planned` |
 | Notion | 200 | 6 com `Entregue` |
 
@@ -124,11 +124,17 @@ Pendências da mesma análise:
 
 - **Escopo `project` no token.** O Project (v2) exige `gh auth refresh -s project` pelo
   mantenedor. Saída: `gh auth status` mostra o escopo.
-- **Issues e Project não existem ainda.** `cargo xtask migrate-tasks` sem
-  `--apply` só gera o plano (`target/migracao-tasks-plano.json`) e só cria com `--apply`, depois do "pode criar" do mantenedor.
-  É idempotente: Issue cujo título já começa com o id da TASK não é recriada, e campo já
-  preenchido no Project não é regravado (prova: `cargo test --manifest-path xtask/Cargo.toml tasks_github`). Saída: uma
-  Issue por TASK `planned`, todas no Project, com `Estado` e `Onda` preenchidos.
+- **Migração aplicada e conferida em 2026-12-05.** O Project v2 "Vynamp — TASKs" contém
+  200 itens, correspondentes às 200 TASKs `planned` em `origin/develop`; todas têm `Estado`
+  e `Onda`. A distribuição observada foi: 191 `Pronta`, 6 `Integrada`, 1 `Entregue`,
+  1 `Em implementação` e 1 `Bloqueada` (com `Motivo`). As duas TASKs `implemented` do
+  backlog, CI-01 e CI-02, ficam sem Issue conforme ADR-023. Verificação feita por leitura
+  paginada do Project e conferência dos IDs contra o backlog; novas TASKs entram na migração
+  após o PR de spec ser integrado.
+  A execução inicial usou `cargo xtask migrate-tasks` para gerar o plano
+  (`target/migracao-tasks-plano.json`) e `--apply` para criar as Issues e itens. O comando é
+  idempotente: Issue cujo título já começa com o id da TASK não é recriada, e campo já
+  preenchido no Project não é regravado (teste: `cargo test --manifest-path xtask/Cargo.toml tasks_github`).
 - **Onda sem export do Notion.** Sem export (`--waves export.csv`), o comando calcula a Onda pela faixa do marco e
   pela profundidade das dependências; as 18 TASKs ajustadas à mão em 2026-11-22 podem
   divergir. Saída: mantenedor confere a visão por onda no Project.

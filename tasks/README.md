@@ -69,4 +69,4 @@
 
 O status oficial é o `tasks/backlog.json` do umbrella. O índice de épico fica lá
 também: uma cópia por repo divergiria.
-Estados conferidos contra o backlog em 2026-11-11.
+Estados conferidos contra o backlog em 2026-12-05.
