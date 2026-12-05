@@ -1,8 +1,8 @@
 # tasks — vynamp
 
-59 tarefa(s) do backlog com este repositório como dono.
-57 são de produto e 2 de engenharia, criadas pelo passo 37
-(D-37-13) sem requisito, por não serem requisito de produto: `TASK-CI-01`, `TASK-CI-02`.
+60 tarefa(s) do backlog com este repositório como dono.
+57 são de produto e 3 de engenharia, criadas pelo passo 37
+(D-37-13) sem requisito, por não serem requisito de produto: `TASK-CI-01`, `TASK-CI-02`, `TASK-CI-03`.
 
 | ID | Título | Módulo dono | Estado |
 |---|---|---|---|
@@ -65,6 +65,7 @@
 | `TASK-E19-06` | Abrir os repositórios ao público e proteger as branches | vynamp | implemented |
 | `TASK-CI-01` | Reescrever delivery() e github_actions() para a árvore do umbrella | `vynamp` | implemented |
 | `TASK-CI-02` | Adicionar o job check-tasks ao CI do umbrella | `vynamp` | implemented |
+| `TASK-CI-03` | Distinguir submódulos indisponíveis de arquivos ausentes | `vynamp` | planned |
 
 O status oficial é o `tasks/backlog.json` do umbrella. O índice de épico fica lá
 também: uma cópia por repo divergiria.

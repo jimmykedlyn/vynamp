@@ -72,6 +72,15 @@ do build do umbrella. Submódulo é fixado em **tag**, nunca em branch. Única e
 `.gitmodules`. Enquanto os submódulos não estiverem em tag, isso é dívida registrada em
 `engineering/10-estado-transicao.md`, não exceção aceita.
 
+**Validação offline de submódulos.** Uma validação que examina arquivos sob submódulo usa
+`.gitmodules` para o caminho e o gitlink do índice do umbrella para o SHA esperado; nunca
+inicializa, busca ou altera o submódulo. Checkout ausente/vazio, divergente, parcial ou sem
+objeto local verificável é inconclusivo, não é prova de ausência nem aprovação: o comando
+termina com código diferente de zero e identifica a categoria, submódulo/caminho e arquivo
+ou TASK afetada. Só checkout no SHA do gitlink cuja árvore possa ser verificada localmente
+permite afirmar presença ou ausência de arquivo. `Missing spec` é uma checagem distinta e
+não herda essa política.
+
 ### 1.2 Quem pode depender de quem
 
 | Crate | Pode depender de (do projeto) |
