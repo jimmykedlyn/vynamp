@@ -13,7 +13,7 @@ fn common(root: &Path) -> Result<PathBuf> {
 }
 fn task(root: &Path, id: &str) -> Result<()> {
     ensure!(
-        Regex::new(r"^TASK-E\d{2}-\d{2}$")?.is_match(id),
+        Regex::new(r"^(?:TASK-E\d{2}-\d{2}|TASK-CI-\d{2})$")?.is_match(id),
         "Invalid task ID"
     );
     let data = read_json(root.join("tasks/backlog.json"))?;
@@ -131,7 +131,7 @@ pub fn remove(root: &Path, agent: &str, id: &str) -> Result<()> {
     ensure!(rec["agent"] == agent, "Worktree belongs to another agent");
     let branch = string(&rec, "branch")?;
     let pattern = Regex::new(
-        r"^(feature|fix|chore|hotfix)/(task-e\d{2}-\d{2})-(claude)-([a-z0-9]+(?:-[a-z0-9]+)*)$",
+        r"^(feature|fix|chore|hotfix)/(task-(?:e\d{2}-\d{2}|ci-\d{2}))-(claude)-([a-z0-9]+(?:-[a-z0-9]+)*)$",
     )?;
     let parts = pattern
         .captures(branch)
@@ -218,7 +218,7 @@ pub fn guard(root: &Path) -> Result<()> {
         !b.is_empty() && b != "main" && b != "develop",
         "Commit blocked on main/develop/detached HEAD"
     );
-    ensure!(Regex::new(r"^(?:(?:feature|fix|chore|hotfix)/task-e\d{2}-\d{2}-claude-[a-z0-9]+(?:-[a-z0-9]+)*|task/TASK-E\d{2}-\d{2}|chore/claude-[a-z0-9]+(?:-[a-z0-9]+)*|release/\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?)$")?.is_match(&b),"Commit blocked: invalid Gitflow branch");
+    ensure!(Regex::new(r"^(?:(?:feature|fix|chore|hotfix)/task-(?:e\d{2}-\d{2}|ci-\d{2})-claude-[a-z0-9]+(?:-[a-z0-9]+)*|task/(?:TASK-E\d{2}-\d{2}|TASK-CI-\d{2})|chore/claude-[a-z0-9]+(?:-[a-z0-9]+)*|release/\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?)$")?.is_match(&b),"Commit blocked: invalid Gitflow branch");
     Ok(())
 }
 const PROTECTED: [&str; 2] = ["main", "develop"];
