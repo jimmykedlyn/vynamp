@@ -478,9 +478,12 @@ registrada** — não edição de contrato.
 
 - Gitflow: `main` (release) ← `develop` ← branch de trabalho.
 - Nome de branch não é livre: o hook `pre-commit` (`xtask guard-branch`) recusa
-  commit fora de `task/TASK-EII-NN`, `{feature,fix,chore,hotfix}/task-eNN-NN-claude-<slug>`,
-  `chore/claude-<slug>` ou `release/X.Y.Z`. TASK usa `task/<TASK-ID>` (ou a forma
-  longa, criada por `xtask repo worktree`); trabalho sem TASK usa `chore/claude-<slug>`.
+  commit fora de `task/<TASK-ID>` (`TASK-E##-##` ou `TASK-CI-##`),
+  `{feature,fix,chore,hotfix}/task-<task-id>-claude-<slug>` (`task-e##-##` ou
+  `task-ci-##`), `chore/claude-<slug>` ou `release/X.Y.Z`. TASK usa
+  `task/<TASK-ID>` (ou a forma longa, criada por `xtask repo worktree`); trabalho
+  sem TASK usa `chore/claude-<slug>`. A forma longa é a que o guard aplica ao
+  branch criado pelo ciclo de vida da worktree.
 - Conventional Commits. Um commit por passo lógico.
 - **Sem tag, release, force push ou reescrita de histórico pelo agente.** Merge em
   `develop` só pelo integrador, sob §5.4; tudo o mais é do mantenedor.
