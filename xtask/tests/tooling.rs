@@ -41,7 +41,8 @@ impl Fixture {
         fs::create_dir(root.join("config")).unwrap();
         fs::write(
             root.join("tasks/backlog.json"),
-            json!({"tasks":[{"id":"TASK-E01-03"},{"id":"TASK-E02-03"}]}).to_string(),
+            json!({"tasks":[{"id":"TASK-E01-03"},{"id":"TASK-E02-03"},{"id":"TASK-CI-03"}]})
+                .to_string(),
         )
         .unwrap();
         fs::write(root.join("config/project.json"), json!({"application_ready":false,"release_enabled":false,"desktop_package":"vynamp-desktop","desktop_binary":"vynamp","product_version":"0.1.0"}).to_string()).unwrap();
@@ -184,6 +185,23 @@ fn agents_have_independent_files_and_indexes() {
             .contains("isolated")
     );
 }
+#[test]
+fn ci_task_worktree_can_be_created_and_removed() {
+    let f = Fixture::new();
+    f.init();
+    ok(f.work("TASK-CI-03", "claude", "tooling", "chore"));
+    let p = f.path("claude", "TASK-CI-03", "tooling");
+    assert!(p.join(".git").is_file());
+    let claim: Value =
+        serde_json::from_slice(&fs::read(f.claim("TASK-CI-03").join("owner.json")).unwrap())
+            .unwrap();
+    assert_eq!(claim["task"], "TASK-CI-03");
+    assert_eq!(claim["branch"], "chore/task-ci-03-claude-tooling");
+    ok(f.remove("TASK-CI-03", "claude"));
+    assert!(!p.exists());
+    assert!(!f.claim("TASK-CI-03").exists());
+}
+
 #[test]
 fn task_has_only_one_owner() {
     let f = Fixture::new();
@@ -807,6 +825,14 @@ fn guard_accepts_agent_chore_branch_without_task_but_not_arbitrary_names() {
     assert!(!f.run(&["guard-branch"]).status.success());
 }
 #[test]
+fn guard_accepts_ci_task_branch() {
+    let f = Fixture::new();
+    f.init();
+    ok(f.git(&["switch", "-c", "chore/task-ci-03-claude-tooling"]));
+    ok(f.run(&["guard-branch"]));
+}
+
+#[test]
 fn guard_accepts_task_branch_named_by_the_notion_id_only() {
     let f = Fixture::new();
     f.init();
@@ -819,6 +845,7 @@ fn guard_accepts_task_branch_named_by_the_notion_id_only() {
         "task/task-e02-04",
         "task/TASK-E1-05",
         "task/TASK-E01-06-x",
+        "task/TASK-CI-٠٣",
     ] {
         ok(f.git(&["switch", "-c", bad]));
         assert!(
