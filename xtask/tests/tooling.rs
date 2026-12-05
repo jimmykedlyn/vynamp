@@ -825,6 +825,14 @@ fn guard_accepts_agent_chore_branch_without_task_but_not_arbitrary_names() {
     assert!(!f.run(&["guard-branch"]).status.success());
 }
 #[test]
+fn guard_accepts_ci_task_branch() {
+    let f = Fixture::new();
+    f.init();
+    ok(f.git(&["switch", "-c", "chore/task-ci-03-claude-tooling"]));
+    ok(f.run(&["guard-branch"]));
+}
+
+#[test]
 fn guard_accepts_task_branch_named_by_the_notion_id_only() {
     let f = Fixture::new();
     f.init();
