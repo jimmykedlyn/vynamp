@@ -34,7 +34,7 @@ Validação offline de links locais e arquivos de TASK sob submódulos, distingu
 
 ## Acceptance canônica (cópia do backlog)
 
-a link para destino sob submódulo ausente ou placeholder vazio é inconclusivo, recebe diagnóstico de indisponibilidade e não gera `Missing link`; um checkout verificável no SHA registrado pelo gitlink com destino versionado existente passa sem diagnóstico de indisponibilidade; um checkout verificável no SHA registrado pelo gitlink sem destino versionado falha como `Missing link`, nomeando documento e caminho; um checkout divergente, parcial ou sem SHA/gitlink/objeto local verificável é explicitamente inconclusivo, sem aprovar silenciosamente nem declarar arquivo ausente; uma TASK de submódulo ausente ou placeholder vazio é inconclusiva, recebe diagnóstico de indisponibilidade e não gera `Task Markdown absent`; uma TASK sem Markdown no commit verificável do gitlink falha como `task file absent` e nomeia a TASK; links locais fora de submódulo mantêm a validação atual; fixtures determinísticos não usam rede, fetch, init, checkout nem alteram submódulo real, e a checagem de `Missing spec` permanece separada e inalterada.
+a link para destino sob submódulo ausente ou placeholder vazio é inconclusivo, recebe diagnóstico de indisponibilidade e não gera `Missing link`; um checkout verificável no SHA registrado pelo gitlink com destino versionado existente passa sem diagnóstico de indisponibilidade; um checkout verificável no SHA registrado pelo gitlink sem destino versionado falha como `Missing link`, nomeando documento e caminho; um checkout divergente, parcial ou sem SHA/gitlink/objeto local verificável é explicitamente inconclusivo, sem aprovar silenciosamente nem declarar arquivo ausente; uma TASK de submódulo ausente ou placeholder vazio é inconclusiva, recebe diagnóstico de indisponibilidade e não gera `Task Markdown absent`; uma TASK sem Markdown no commit verificável do gitlink falha como `task file absent` e nomeia a TASK; links locais fora de submódulo mantêm a validação atual; fixtures determinísticos podem criar, commitar e fazer checkout de repositórios Git sintéticos temporários usando apenas dados locais, mas não usam rede/fetch nem executam submodule add/init/update/checkout ou qualquer mutação em submódulos reais; a checagem de `Missing spec` permanece separada e inalterada.
 
 ## Boundary
 
@@ -58,7 +58,7 @@ Não inicializa, busca, faz checkout, repina nem altera submódulos reais ou seu
 | `TASK-CI-03-AC-5` | uma TASK pertence a submódulo cujo diretório está ausente ou é placeholder vazio | `check-tasks` valida o backlog | a TASK é explicitamente inconclusiva/indisponível e não gera `Task Markdown absent` |
 | `TASK-CI-03-AC-6` | uma TASK pertence a submódulo verificável no SHA do gitlink, cuja árvore local não contém o Markdown da TASK | `check-tasks` valida o backlog | a validação reprova como `task file absent` e nomeia a TASK |
 | `TASK-CI-03-AC-7` | o destino é um arquivo do umbrella fora de submódulo | `check-docs` valida o documento | a regra existente para links locais permanece inalterada |
-| `TASK-CI-03-AC-8` | as fixtures exercitam todos os cenários acima | os testes terminam | fixtures isoladas podem criar e commitar repositórios Git sintéticos temporários e fazer checkout neles, usando apenas dados locais; não fazem rede nem fetch, nem executam init/update, checkout ou mutação em submódulo real; a checagem de `Missing spec` continua separada e inalterada |
+| `TASK-CI-03-AC-8` | as fixtures exercitam todos os cenários acima | os testes terminam | fixtures isoladas podem criar, commitar e fazer checkout de repositórios Git sintéticos temporários usando apenas dados locais; não usam rede/fetch nem executam submodule add/init/update/checkout ou qualquer mutação em submódulos reais; a checagem de `Missing spec` continua separada e inalterada |
 
 ## Verificação
 
@@ -68,7 +68,7 @@ Não inicializa, busca, faz checkout, repina nem altera submódulos reais ou seu
 | Regressão | `cargo test --package xtask` | suíte verde no SHA revisado |
 | Gate de TASKs | `cargo xtask check-tasks` | sem falsos `task file absent` por submódulo indisponível; ausência real é nomeada |
 | Gate documental | `cargo xtask check-docs` | sem falsos `Missing link`; ausência real é nomeada; `Missing spec` permanece independente |
-| Fixtures | repositório pai temporário com entrada sintética de índice `160000 <SHA> <caminho>` e dados/repos Git locais de teste | pode criar e commitar repositórios Git sintéticos temporários e fazer checkout neles; não usar rede/fetch nem executar init/update, checkout ou mutação em submódulo real |
+| Fixtures | repositório pai temporário com entrada sintética de índice `160000 <SHA> <caminho>` e dados/repos Git locais de teste | pode criar, commitar e fazer checkout de repositórios Git sintéticos temporários usando apenas dados locais; não usar rede/fetch nem executar submodule add/init/update/checkout ou qualquer mutação em submódulos reais |
 
 ## DoD — pronto para review
 
