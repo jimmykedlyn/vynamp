@@ -45,9 +45,9 @@
 | `TASK-E14-05` | Validar packaging e update em cada alvo | vynamp | planned |
 | `TASK-E14-06` | Fechar release 1.0 multiplataforma | vynamp | planned |
 | `TASK-E15-01` | Configurar Claude Code e Superpowers obrigatório | vynamp | implemented |
-| `TASK-E15-02` | Validar worktrees, claims e handoff | vynamp | planned |
+| `TASK-E15-02` | Validar worktrees, claims e handoff | vynamp | implemented |
 | `TASK-E15-03` | Importar GitHub privado e ativar Gitflow | vynamp | implemented |
-| `TASK-E15-04` | Ativar workflows e CI Gate multiplataforma | vynamp | planned |
+| `TASK-E15-04` | Ativar workflows e CI Gate multiplataforma | vynamp | implemented |
 | `TASK-E15-05` | Integrar testes e evidência operacional | vynamp | planned |
 | `TASK-E15-06` | Validar NSIS/portable e assinatura Windows | vynamp | planned |
 | `TASK-E15-07` | Validar AppImage/DEB e dependências Linux | vynamp | planned |
