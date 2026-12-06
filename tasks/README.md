@@ -1,8 +1,8 @@
 # tasks — vynamp
 
-59 tarefa(s) do backlog com este repositório como dono.
-57 são de produto e 2 de engenharia, criadas pelo passo 37
-(D-37-13) sem requisito, por não serem requisito de produto: `TASK-CI-01`, `TASK-CI-02`.
+60 tarefa(s) do backlog com este repositório como dono.
+57 são de produto e 3 de engenharia, criadas pelo passo 37
+(D-37-13) sem requisito, por não serem requisito de produto: `TASK-CI-01`, `TASK-CI-02`, `TASK-CI-03`.
 
 | ID | Título | Módulo dono | Estado |
 |---|---|---|---|
@@ -45,9 +45,9 @@
 | `TASK-E14-05` | Validar packaging e update em cada alvo | vynamp | planned |
 | `TASK-E14-06` | Fechar release 1.0 multiplataforma | vynamp | planned |
 | `TASK-E15-01` | Configurar Claude Code e Superpowers obrigatório | vynamp | implemented |
-| `TASK-E15-02` | Validar worktrees, claims e handoff | vynamp | planned |
+| `TASK-E15-02` | Validar worktrees, claims e handoff | vynamp | implemented |
 | `TASK-E15-03` | Importar GitHub privado e ativar Gitflow | vynamp | implemented |
-| `TASK-E15-04` | Ativar workflows e CI Gate multiplataforma | vynamp | planned |
+| `TASK-E15-04` | Ativar workflows e CI Gate multiplataforma | vynamp | implemented |
 | `TASK-E15-05` | Integrar testes e evidência operacional | vynamp | planned |
 | `TASK-E15-06` | Validar NSIS/portable e assinatura Windows | vynamp | planned |
 | `TASK-E15-07` | Validar AppImage/DEB e dependências Linux | vynamp | planned |
@@ -65,7 +65,8 @@
 | `TASK-E19-06` | Abrir os repositórios ao público e proteger as branches | vynamp | implemented |
 | `TASK-CI-01` | Reescrever delivery() e github_actions() para a árvore do umbrella | `vynamp` | implemented |
 | `TASK-CI-02` | Adicionar o job check-tasks ao CI do umbrella | `vynamp` | implemented |
+| `TASK-CI-03` | Distinguir submódulos indisponíveis de arquivos ausentes | `vynamp` | planned |
 
 O status oficial é o `tasks/backlog.json` do umbrella. O índice de épico fica lá
 também: uma cópia por repo divergiria.
-Estados conferidos contra o backlog em 2026-11-11.
+Estados conferidos contra o backlog em 2026-12-05.

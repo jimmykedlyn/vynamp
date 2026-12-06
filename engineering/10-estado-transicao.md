@@ -7,24 +7,27 @@ Cada item tem um critério de saída: cumprido, o item sai daqui.
 As seções 1–3 retratam a base do Notion antes da migração. Os itens marcados "Notion" na
 seção 2 são resolvidos pela migração, que deriva o estado do GitHub (seção 6).
 
-**Conferido em 2026-11-22**, lendo a base TASKs do Notion (pelo MCP) e os 21 índices de
-épico (`E01.md`…`E21.md`).
+**Base local conferida em 2026-12-05**, lendo os 21 índices de épico (`E01.md`…`E21.md`) e
+`tasks/backlog.json`. O estado atual da migração está registrado na seção 6.
 
 ## 1. Números
 
 | Fonte | TASKs | Observação |
 |---|---|---|
-| `tasks/backlog.json` | 215 | 213 nos épicos + `TASK-CI-01/02` |
-| Índices de épico | 213 | 14 `implemented`, 199 `planned` |
+| `tasks/backlog.json` | 222 | 219 nos épicos + `TASK-CI-01/02/03` |
+| Índices de épico | 215 | 14 `implemented`, 201 `planned`; faltam `E01-11/12/13/14` e há 5 estados desatualizados (`E02-12`, `E10-01`, `E15-01/02/04`) |
 | Notion | 200 | 6 com `Entregue` |
 
-As 13 TASKs dos épicos que faltam no Notion são todas `implemented` (`E01-01/02/04`,
-`E02-11`, `E04-02`, `E11-01/03`, `E15-03`, `E19-01/02/04/05/06`). Somadas a `CI-01/02`, dão
-as 15 que a migração deixou de fora de propósito. Módulo e fase batem entre Notion e
-épicos em todas as 200.
+As 19 TASKs dos épicos `implemented` no backlog são (`E01-01/02/04`, `E02-11/12`,
+`E04-02`, `E10-01`, `E11-01/02/03`, `E15-01/02/03/04`, `E19-01/02/04/05/06`). Somadas a
+`CI-01/02`, totalizam as 21 TASKs `implemented`; pela ADR-023, elas não geram Issue no
+Project migrado. Isso não significa que todas estivessem ausentes do Notion histórico:
+`TASK-E11-02`, por exemplo, constava como pendente (item 3 abaixo). O Project contém as
+200 TASKs `planned` da base migrada em `origin/develop`; a TASK-CI-03 foi adicionada depois
+e ainda não está no Project.
 
-Distribuição por módulo (épicos): `vynamp-player` 98, `vynamp` 57, `vynamp-decode` 17,
-`vynamp-encode` 16, `vynamp-engine` 15, `vynamp-output` 6, `vynamp-converter` 2,
+Distribuição por módulo (épicos): `vynamp-player` 99, `vynamp` 57, `vynamp-decode` 21,
+`vynamp-encode` 16, `vynamp-engine` 16, `vynamp-output` 6, `vynamp-converter` 2,
 `vynamp-dsp` 1, `vynamp-restore` 1.
 
 ## 2. Inconsistências a corrigir
@@ -124,11 +127,17 @@ Pendências da mesma análise:
 
 - **Escopo `project` no token.** O Project (v2) exige `gh auth refresh -s project` pelo
   mantenedor. Saída: `gh auth status` mostra o escopo.
-- **Issues e Project não existem ainda.** `cargo xtask migrate-tasks` sem
-  `--apply` só gera o plano (`target/migracao-tasks-plano.json`) e só cria com `--apply`, depois do "pode criar" do mantenedor.
-  É idempotente: Issue cujo título já começa com o id da TASK não é recriada, e campo já
-  preenchido no Project não é regravado (prova: `cargo test --manifest-path xtask/Cargo.toml tasks_github`). Saída: uma
-  Issue por TASK `planned`, todas no Project, com `Estado` e `Onda` preenchidos.
+- **Migração aplicada e conferida em 2026-12-05.** O Project v2 "Vynamp — TASKs" contém
+  200 itens, correspondentes às 200 TASKs `planned` em `origin/develop`; todas têm `Estado`
+  e `Onda`. A distribuição observada foi: 191 `Pronta`, 6 `Integrada`, 1 `Entregue`,
+  1 `Em implementação` e 1 `Bloqueada` (com `Motivo`). As duas TASKs `implemented` do
+  backlog, CI-01 e CI-02, ficam sem Issue conforme ADR-023. Verificação feita por leitura
+  paginada do Project e conferência dos IDs contra o backlog; novas TASKs entram na migração
+  após o PR de spec ser integrado.
+  A execução inicial usou `cargo xtask migrate-tasks` para gerar o plano
+  (`target/migracao-tasks-plano.json`) e `--apply` para criar as Issues e itens. O comando é
+  idempotente: Issue cujo título já começa com o id da TASK não é recriada, e campo já
+  preenchido no Project não é regravado (teste: `cargo test --manifest-path xtask/Cargo.toml tasks_github`).
 - **Onda sem export do Notion.** Sem export (`--waves export.csv`), o comando calcula a Onda pela faixa do marco e
   pela profundidade das dependências; as 18 TASKs ajustadas à mão em 2026-11-22 podem
   divergir. Saída: mantenedor confere a visão por onda no Project.

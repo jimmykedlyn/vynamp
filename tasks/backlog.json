@@ -7,7 +7,7 @@
   "note": "Fonte unica de status. O Markdown em tasks/items nao carrega estado confiavel: os campos vem daqui.",
   "counts": {
     "implemented": 21,
-    "planned": 200
+    "planned": 201
   },
   "tasks": [
     {
@@ -6168,6 +6168,31 @@
       "estimate_days": {
         "min": 1,
         "max": 2
+      },
+      "risk": "médio"
+    },
+    {
+      "id": "TASK-CI-03",
+      "epic": "CI",
+      "title": "Distinguir submódulos indisponíveis de arquivos ausentes",
+      "phase": "M1",
+      "priority": "P0",
+      "status": "planned",
+      "owner_role": "engineering-delivery",
+      "requirements": [],
+      "dependencies": [
+        "TASK-CI-02"
+      ],
+      "spec": "xtask/src/validate.rs",
+      "module": "vynamp",
+      "repo": "vynamp",
+      "acceptance_ready": true,
+      "deliverable": "Validação offline de links locais e arquivos de TASK sob submódulos, distinguindo conteúdo indisponível, checkout divergente/parcial e arquivo realmente ausente.",
+      "acceptance": "a link para destino sob submódulo ausente ou placeholder vazio é inconclusivo, recebe diagnóstico de indisponibilidade e não gera `Missing link`; um checkout verificável no SHA registrado pelo gitlink com destino versionado existente passa sem diagnóstico de indisponibilidade; um checkout verificável no SHA registrado pelo gitlink sem destino versionado falha como `Missing link`, nomeando documento e caminho; um checkout divergente, parcial ou sem SHA/gitlink/objeto local verificável é explicitamente inconclusivo, sem aprovar silenciosamente nem declarar arquivo ausente; uma TASK de submódulo ausente ou placeholder vazio é inconclusiva, recebe diagnóstico de indisponibilidade e não gera `Task Markdown absent`; uma TASK sem Markdown no commit verificável do gitlink falha como `task file absent` e nomeia a TASK; links locais fora de submódulo mantêm a validação atual; fixtures determinísticos podem criar, commitar e fazer checkout de repositórios Git sintéticos temporários usando apenas dados locais, mas não usam rede/fetch nem executam submodule add/init/update/checkout ou qualquer mutação em submódulos reais; a checagem de `Missing spec` permanece separada e inalterada.",
+      "qa": [],
+      "estimate_days": {
+        "min": 2,
+        "max": 4
       },
       "risk": "médio"
     },
