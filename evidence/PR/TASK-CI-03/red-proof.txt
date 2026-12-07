@@ -251,3 +251,16 @@ RED válido após corrigir a fixture local: exit code 101; `xtask/tests/submodul
 Correção mínima: `submodule_for_target` agora distingue mapeamento único de ambiguidade e retorna todos os caminhos candidatos; `check-docs` registra `gitmodules_invalid` inconclusivo com documento, destino e caminhos ambíguos nos detalhes, sem escolher um candidato ou passar caminho relativo vazio ao verificador.
 
 GREEN: o mesmo comando terminou com exit code 0; `1 passed, 12 filtered out`. A asserção verifica inconclusão JSON, categoria, documento/destino, ambos os caminhos no contexto, ausência de falso `Missing link` e diagnóstico textual.
+
+### Identidade sintética para fixtures Git
+
+Comando RED, executado depois de isolar `GIT_CONFIG_GLOBAL`, configuração de sistema e HOME/USERPROFILE/XDG_CONFIG_HOME no diretório temporário da fixture, sem identidade global herdada:
+`cargo test -p xtask --test submodule_availability check_docs_parses_git_config_quoted_and_continued_submodule_values -- --exact --nocapture`
+
+RED: exit code 101; `0 passed; 1 failed; 20 filtered out`. Falha em `xtask/tests/submodule_availability.rs:37`: `git ["commit", "-q", "-m", "materialize target"] failed: Author identity unknown`, seguido por `fatal: unable to auto-detect email address`. A fixture reproduziu a dependência de identidade global no commit sintético.
+
+Correção: o helper `Fixture::git` fornece a identidade `Vynamp Fixture <fixture@example.invalid>` por opção `git -c` em cada invocação. O ambiente Git global/sistema permanece isolado no diretório temporário; nenhuma configuração global nem identidade real é alterada ou adicionada.
+
+GREEN sem identidade global herdada:
+- `cargo test -p xtask --test submodule_availability check_docs_parses_git_config_quoted_and_continued_submodule_values -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`.
+- `cargo test -p xtask --test submodule_availability check_docs_public_command_reports_divergent_checkout_as_inconclusive -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`.

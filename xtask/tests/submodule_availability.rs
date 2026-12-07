@@ -27,6 +27,18 @@ impl Fixture {
                 command.env_remove(name);
             }
         }
+        command
+            .env("GIT_CONFIG_GLOBAL", root.join(".no-global-gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("XDG_CONFIG_HOME", root);
+        command.args([
+            "-c",
+            "user.name=Vynamp Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ]);
         let output = command.args(args).current_dir(root).output().unwrap();
         assert!(
             output.status.success(),
