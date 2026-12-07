@@ -1,0 +1,272 @@
+# Provas RED — TASK-CI-03
+
+## AC-1 — diretório placeholder vazio não pode ser tratado como checkout
+
+Comando: `cargo test --package xtask link_inside_an_unfetched_submodule_is_not_reported -- --exact validate::tests::link_inside_an_unfetched_submodule_is_not_reported --nocapture`
+
+Resultado: exit code 101.
+
+Falha observada:
+```text
+thread 'validate::tests::link_inside_an_unfetched_submodule_is_not_reported' panicked at xtask\src\validate.rs:1499:9:
+assertion failed: inside_absent_submodule(root, &target)
+test result: FAILED. 0 passed; 1 failed; 0 ignored
+```
+
+Motivo: o teste criou o diretório placeholder vazio e a função atual classificou o destino como checkout disponível, antes de materializar qualquer conteúdo.
+
+## AC-5 — TASK de módulo ausente é inconclusiva
+
+Comportamento RED verificado na base isolada `49574cd3b7ddc9c4d8a4b16134ceea53dfe34a78`, inserindo somente o teste comportamental na cópia temporária; a worktree desta TASK não foi usada para essa execução.
+
+Comando: `CARGO_TARGET_DIR=/c/Users/Public/task-ci03-baseline-target-3 cargo test --package xtask ac5_missing_module_is_inconclusive_not_absent_on_baseline -- --exact validate::tests::ac5_missing_module_is_inconclusive_not_absent_on_baseline --nocapture`
+
+Resultado: exit code 101. Falha observada: `expected inconclusive availability, got ["TASK-E01-99 task file absent"]`; `test result: FAILED. 0 passed; 1 failed; 0 ignored; 142 filtered out`.
+
+Verificação GREEN após implementação:
+
+Comando: `cargo test --package xtask absent_module_task_is_inconclusive_without_absent_file_finding -- --exact validate::tests::absent_module_task_is_inconclusive_without_absent_file_finding --nocapture`
+
+Resultado: exit code 0; `1 passed`. Saída observável: diagnóstico `submodule_unavailable` e ausência de `task file absent`.
+
+## AC-6 — Markdown ausente na árvore verificada do gitlink falha nomeando a TASK
+
+A verificação comportamental isolada contra a base usou repositório sintético local verificado no SHA do gitlink, adicionou Markdown somente ao working tree (ausente da árvore) e criou o arquivo da spec separado e presente no umbrella. Assim `Missing spec` estava satisfeito e não influenciou o resultado.
+
+Comando: `CARGO_TARGET_DIR=/c/Users/Public/task-ci03-baseline-target-3 cargo test --package xtask ac6_untracked_module_task_is_not_present_in_gitlink_tree_on_baseline -- --exact validate::tests::ac6_untracked_module_task_is_not_present_in_gitlink_tree_on_baseline --nocapture`
+
+Resultado RED na base `49574cd3b7ddc9c4d8a4b16134ceea53dfe34a78`: exit code 101. Saída observada: `{"errors":[],"result":"passed",...}` seguida de `expected task-file-absent finding despite untracked file`; `test result: FAILED. 0 passed; 1 failed; 0 ignored; 142 filtered out`. A falha é pelo motivo do critério: a base aceita como presente um Markdown que não pertence à árvore verificada do gitlink.
+
+Verificação GREEN equivalente após implementação:
+
+Comando: `cargo test --package xtask missing_module_task_markdown_is_named -- --exact validate::tests::missing_module_task_markdown_is_named --nocapture`
+
+Resultado: exit code 0; `1 passed`. A asserção verifica que a ausência na árvore falha e nomeia `TASK-CI-99 task file absent`; a spec está configurada como ausência separada nesse teste.
+
+## AC-4 — checkout parcial por sparse checkout fora do destino
+
+Given uma árvore verificada com `README.md` e `docs/other.md`, o checkout sparse materializa apenas `README.md`; When o destino consultado não existe na árvore (`tasks/items/TASK-CI-99.md`); Then o classificador continua inconclusivo porque outro arquivo versionado está ausente do working tree.
+
+Comando RED: `cargo test --package xtask sparse_checkout_missing_unrelated_file_is_inconclusive -- --exact validate::tests::sparse_checkout_missing_unrelated_file_is_inconclusive --nocapture`
+
+Falha RED observada antes da implementação (saída completa):
+```text
+thread 'validate::tests::sparse_checkout_missing_unrelated_file_is_inconclusive' panicked at xtask\\src\\validate.rs:1975:9:
+assertion failed: matches!(submodule_target(...), TargetStatus::Inconclusive { category: "checkout_partial", .. })
+test validate::tests::sparse_checkout_missing_unrelated_file_is_inconclusive ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 146 filtered out
+```
+
+Implementação mínima: `core.sparseCheckout=true` agora resulta em `checkout_partial` antes de comparar contagens/arquivos deletados.
+
+Verificação GREEN: o mesmo comando terminou com exit code 0 e `1 passed`.
+
+AC-4 adicional — índice stale com contagem igual e arquivo versionado não materializado. A fixture substitui no índice o caminho `docs/other.md` por `docs/stale-index.md` com o mesmo blob; assim índice e árvore têm a mesma contagem, mas o arquivo versionado do gitlink está ausente do checkout.
+
+Comando RED: `cargo test --package xtask stale_index_with_equal_entry_count_is_inconclusive -- --exact validate::tests::stale_index_with_equal_entry_count_is_inconclusive --nocapture`
+
+Falha RED observada antes da implementação: exit code 101; `assertion failed: matches!(submodule_target(...), TargetStatus::Inconclusive { category: "checkout_partial", .. })` em `xtask/src/validate.rs:2029`; o detector anterior classificava o destino ausente como `Missing` porque contagens do índice e árvore eram iguais.
+
+Implementação: comparação dos conjuntos de caminhos versionados e verificação materializada de todos os arquivos, sem depender só de contagem.
+
+Verificação GREEN: o mesmo comando terminou com exit code 0 e `1 passed`.
+
+## AC-2/3/4 — classificação de árvore do gitlink
+
+Comando: `cargo test --package xtask gitlink_target_tree_distinguishes_present_and_missing_files --exact validate::tests::gitlink_target_tree_distinguishes_present_and_missing_files --nocapture`
+
+Resultado inicial: exit code 101 antes de existir o classificador baseado em árvore do gitlink. Asserções exigem destino versionado presente passar e destino não versionado ser `Missing`.
+
+Comando: `cargo test --package xtask divergent_and_partial_checkout_are_inconclusive --exact validate::tests::divergent_and_partial_checkout_are_inconclusive --nocapture`
+
+Resultado inicial: exit code 101. `assertion failed: matches!(..., TargetStatus::Inconclusive { category: "checkout_partial", .. })`; a lógica anterior não distinguia checkout parcial/divergente.
+
+GREEN observado para o classificador (não exercita `check-docs` ponta a ponta):
+`cargo test -p xtask gitlink_target_tree_distinguishes_present_and_missing_files -- --nocapture`
+Resultado observado: `cargo test: 1 passed, 188 filtered out (2 suites, 1.37s)`. O teste verifica destino existente como `Present` e destino ausente da árvore como `Missing`, com checkout local apontado para metadados fora da pasta do checkout.
+
+## AC-7/8 — regressão fora de submódulo e fixtures offline
+
+O teste `link_inside_an_unfetched_submodule_is_not_reported` cobre o destino sob módulo ausente, a ausência de `Missing link`, documento/destino no diagnóstico inconclusivo e um destino fora de submódulo que não é classificado por `submodule_for_target`. A fixture cria apenas repositórios temporários locais e não roda operações Git de submodule.
+
+Comando GREEN observado nesta worktree: `cargo test -p xtask link_inside_an_unfetched_submodule_is_not_reported -- --nocapture` — exit code 0; `1 passed, 192 filtered out (3 suites, 0.13s)`.
+
+## Revisão adicional — link de diretório no checkout
+
+Given o checkout contém um diretório versionado `docs/`; When esse diretório é substituído por junction para conteúdo externo, com os arquivos ainda acessíveis; Then o conteúdo não pode ser aprovado como materializado no checkout do gitlink.
+
+Comando RED observado antes da correção:
+`rtk bypass cargo test -p xtask checkout_directory_link_cannot_materialize_tree_content_outside_checkout -- --nocapture`
+
+Resultado: exit code 101. Saída relevante:
+```text
+thread 'validate::tests::checkout_directory_link_cannot_materialize_tree_content_outside_checkout' panicked at xtask\src\validate.rs:2550:9:
+Present
+...
+test ... checkout_directory_link_cannot_materialize_tree_content_outside_checkout ... FAILED
+```
+
+Correção: cada arquivo versionado é canonicalizado e deve permanecer sob a raiz canonicalizada do checkout.
+
+GREEN observado:
+`cargo test -p xtask checkout_directory_link_cannot_materialize_tree_content_outside_checkout -- --nocapture`
+Resultado: exit code 0; `1 passed`.
+
+## Revisão adicional — gitlink aninhado
+
+`nested_gitlink_target_and_descendant_are_inconclusive` verifica o gitlink (`vendor/nested`) e o descendente (`vendor/nested/README.md`). A implementação já classificava ambos como `checkout_partial`; nenhum ajuste foi necessário. Não capturei RED contra a base para este teste, portanto o resultado é regressão GREEN, não prova RED/GREEN.
+
+Comando GREEN observado: `cargo test -p xtask nested_gitlink_target_and_descendant_are_inconclusive -- --nocapture` — exit code 0; `1 passed`.
+
+## Revisão adicional — diretório versionado e API pública `tasks()`
+
+`versioned_directory_target_is_present` verifica que um diretório presente na árvore do gitlink (`docs`) é classificado como `Present`. Já existia antes desta rodada; não houve ajuste nem captura RED nesta rodada.
+
+Comando GREEN observado: `cargo test -p xtask versioned_directory_target_is_present -- --nocapture` — exit code 0; `1 passed`.
+
+`check_tasks_public_command_prints_json_and_fails_for_absent_gitlink_task` invoca o binário e o caminho público `tasks()`: verifica JSON no stdout, exit code não-zero, erro textual no stderr e separação de `Missing spec`. `check_tasks_public_command_prints_inconclusive_json_and_text_and_fails` verifica categoria/task no JSON e diagnóstico textual `Inconclusive` no stderr para checkout ausente.
+
+Comandos GREEN observados:
+- `cargo test -p xtask --test submodule_availability check_tasks_public_command_prints_json_and_fails_for_absent_gitlink_task -- --nocapture` — exit code 0; `1 passed`.
+- `cargo test -p xtask --test submodule_availability check_tasks_public_command_prints_inconclusive_json_and_text_and_fails -- --nocapture` — exit code 0; `1 passed`.
+
+Não capturei RED na base para os testes de gitlink aninhado, saída pública ou diretório versionado. A fixture de junction teve um primeiro RED técnico por sintaxe incorreta do comando PowerShell; após corrigir a fixture, o RED comportamental observado foi `Present`, o que motivou a checagem de canonicalização. A cobertura de fora-de-submódulo acima exercita o classificador interno, não invoca o comando público `check-docs`. Também não foi exercitada por teste público a validação documental que separa `Missing spec`; a integração pública adicionada cobre essa separação somente em `check-tasks`. `cargo xtask ci docs` não foi executado.
+
+## Regressão pública — mapeamento de TASK ambíguo no check-docs
+
+O teste `check_docs_reports_task_mapping_ambiguity_in_json` foi adicionado à fixture pública para verificar que uma TASK de módulo com caminho `.gitmodules` duplicado produz relatório JSON inconclusivo e diagnóstico textual, em vez de abortar antes do relatório.
+
+Comando RED: `cargo test --package xtask --test submodule_availability check_docs_reports_task_mapping_ambiguity_in_json -- --exact --nocapture`
+
+Resultado: exit code 101. Falha observada em `xtask/tests/submodule_availability.rs:400:64`: `report parse failed: EOF while parsing a value`; stdout vazio e stderr `Unknown repo for TASK-CI-99`. O motivo correto do RED é que a resolução de caminho da TASK interrompia `check-docs` antes de registrar a ambiguidade como inconclusiva.
+
+Correção: só resolver o caminho de arquivo do umbrella para TASKs `vynamp`; TASKs de módulo seguem a validação `.gitmodules`/gitlink, inclusive quando o mapeamento é ambíguo.
+
+Verificação GREEN: o mesmo comando terminou com exit code 0; `1 passed, 5 filtered out`. A suíte pública completa `cargo test --package xtask --test submodule_availability` terminou com `6 passed`.
+
+Observação de consistência: os testes unitários citados acima para sparse checkout, índice stale, árvore de gitlink, checkout divergente/parcial, junction, gitlink aninhado e diretório versionado não estão presentes no estado atual de `xtask/src/validate.rs`; seus resultados históricos não foram reexecutados nesta continuação e não contam como validação do código final. A cobertura que falta deve ser tratada como limitação, não como GREEN atual.
+
+## Retomada implementadora — achados do revisor sobre `.gitmodules` e checkout
+
+Os quatro cenários novos foram executados primeiro. Houve REDs comportamentais para: seções não-submodule contaminarem links fora de submódulos; continuação/escape válido não resolver o caminho; e arquivo de checkout alterado ainda permitir `Missing link`. O cenário de caminho de TASK versionado que era diretório já resultava em inconclusivo na implementação anterior; seu teste é regressão GREEN, sem alegação de RED. Para o caminho abortivo relacionado, o teste de Markdown versionado inválido em UTF-8 teve RED comportamental válido, descrito abaixo. O primeiro ensaio desse teste revelou divergência do checkout na fixture e não foi usado; a fixture foi corrigida para um commit sintético verificável.
+
+Comandos RED individuais (cada um terminou exit 101, `0 passed; 1 failed`):
+- `cargo test --package xtask --test submodule_availability check_docs_ignores_non_submodule_sections_in_gitmodules -- --nocapture` — em `xtask/tests/submodule_availability.rs:531`, resultado `inconclusive`, esperado `failed`; `[core]` globalizou `gitmodules_invalid` também para link local.
+- `cargo test --package xtask --test submodule_availability check_docs_parses_git_config_quoted_and_continued_submodule_values -- --nocapture` — assert de continuação em `xtask/tests/submodule_availability.rs:539`, Git decodifica `libs/decode` enquanto parser manual não reconhecia o valor.
+- `cargo test --package xtask --test submodule_availability check_docs_does_not_report_absent_target_for_modified_checkout_file -- --nocapture` — em `xtask/tests/submodule_availability.rs:637`, resultado `failed` com `Missing link` em vez de inconclusivo para README local alterado.
+- Diretório versionado no caminho da TASK já passava antes da correção porque a guarda `is_file()` produzia inconclusivo; o teste `check_docs_reports_directory_at_versioned_task_path_as_inconclusive` foi mantido como regressão GREEN, sem alegar RED. Para o ramo que realmente era abortivo, o teste `check_docs_reports_unreadable_versioned_task_markdown_as_inconclusive` foi executado com o antigo `text(&checkout_task)?`: `cargo test --package xtask --test submodule_availability check_docs_reports_unreadable_versioned_task_markdown_as_inconclusive -- --nocapture`; RED exit 101 em `xtask/tests/submodule_availability.rs:675`, stdout vazio, stderr `stream did not contain valid UTF-8`; o `?` abortava antes do relatório JSON. GREEN no mesmo teste quando a falha de leitura passou a produzir inconclusivo nomeado `checkout_partial`.
+
+GREEN individual: os quatro comandos acima passaram após a correção. `.gitmodules` válido agora é decodificado pelo `git config --file ... --null --list --no-includes`; seções alheias são ignoradas. Arquivo normal materializado tem blob comparado com a árvore via `git hash-object --path <path> -- <path>`, usando filtros de checkout para evitar falso divergente por autocrlf. Leitura impossível do Markdown de TASK versionado produz relatório inconclusivo nomeado em vez de abortar ou declarar ausente.
+
+Checks finais: `cargo fmt --all` passou; `cargo clippy --all-targets -- -D warnings` passou; `cargo test --package xtask` passou (195 testes, 3 suítes); `cargo test` passou (195 testes, 3 suítes). `git diff --check` passou. `cargo xtask ci docs` não executado conforme instrução. Nenhum checador, revisor ou integrador iniciado.
+
+
+1. Seções válidas não-submodule em `.gitmodules` — `cargo test --package xtask --test submodule_availability check_docs_ignores_non_submodule_sections_in_gitmodules -- --nocapture`; RED exit 101 em `xtask/tests/submodule_availability.rs:531`, esperado `failed`, observado `inconclusive` porque `[core]` contaminava link local e submódulo (`invalid .gitmodules section: [core]`). A fixture valida o documento com `git config --file .gitmodules --null --list`; faz link sob submódulo passar e link local ausente continuar como finding normal.
+2. Valores citados/escapados e continuação Git — `cargo test --package xtask --test submodule_availability check_docs_parses_git_config_quoted_and_continued_submodule_values -- --nocapture`; RED exit 101 em `xtask/tests/submodule_availability.rs:...` (assert de caminho), Git decodificava `libs/decode` enquanto parser manual não resolvia destino. Fixture valida config com `git config --file .gitmodules --null --list`; GREEN no mesmo comando.
+3. Blob materializado modificado — `cargo test --package xtask --test submodule_availability check_docs_does_not_report_absent_target_for_modified_checkout_file -- --nocapture`; RED exit 101, falha `assert_eq!(report["result"], "inconclusive")`: o comportamento observado foi `failed` com `Missing link INDEX.md: libs/decode/docs/absent.md`. GREEN no mesmo comando.
+4. Caminho de TASK versionado como diretório — `cargo test --package xtask --test submodule_availability check_docs_reports_directory_at_versioned_task_path_as_inconclusive -- --nocapture`; este teste não teve RED comportamental: a implementação anterior já retornava inconclusivo por `is_file()`. Foi mantido como regressão GREEN. Para o comportamento abortivo de Markdown versionado ilegível, ver o RED válido do teste de UTF-8 acima.
+
+Implementação e validação: `.gitmodules` é interpretado por `git config --file ... --null --list --no-includes`, ignorando chaves de outras seções e usando valores decodificados pelo Git. Materialização de arquivo regular agora compara blob via `git hash-object --path <path> -- <path>` (respeita filtros de checkout como autocrlf); caminho TASK versionado ilegível gera finding inconclusivo nomeado.
+
+Resultados GREEN: os quatro testes acima passaram individualmente nesta worktree; o teste de diretório é regressão, não RED/GREEN de comportamento alterado. `cargo xtask ci docs` não executado conforme instrução. Outros checks finais ainda pendentes nesta atualização.
+
+### `.gitmodules` com issue global sem caminho
+
+Comando: `cargo test -p xtask --test submodule_availability check_docs_does_not_ignore_global_gitmodules_issue_for_known_submodule_link -- --exact --nocapture`
+
+RED: exit code 101; `xtask/tests/submodule_availability.rs:456`: `assertion failed: !output.status.success()`. O baseline aprovou o destino materializado mesmo com a entrada inválida global.
+
+GREEN: o mesmo comando, com a implementação atual, exit code 0; `1 passed`.
+
+### `.gitmodules` ilegível, destino materializado
+
+Comando: `cargo test -p xtask --test submodule_availability check_docs_reports_unreadable_gitmodules_for_an_existing_submodule_link -- --exact --nocapture`
+
+RED: exit code 101; linha 424: `assertion failed: !output.status.success()`. O baseline aprovou o destino existente sem conseguir validar seu mapeamento de submódulo.
+
+GREEN: o mesmo comando, com a implementação atual, exit code 0; `1 passed`. A fixture usa destino `.txt`, evitando validação de Markdown não relacionada.
+
+### Checkout divergente e parcial pelo comando público
+
+Comandos RED:
+- `cargo test -p xtask --test submodule_availability check_docs_public_command_reports_divergent_checkout_as_inconclusive -- --exact --nocapture`
+- `cargo test -p xtask --test submodule_availability check_docs_public_command_reports_partial_checkout_as_inconclusive -- --exact --nocapture`
+
+Ambos terminaram com exit code 101 contra o baseline: linha 517 reportou `divergent checkout passed` e `partial checkout passed`, respectivamente. O baseline aprovou silenciosamente os dois estados.
+
+GREEN: ambos os comandos acima, com implementação atual, terminaram com exit code 0; `1 passed` cada. As asserções verificam JSON `inconclusive`, categoria, caminho, documento/destino, diagnóstico textual e ausência de falso `Missing link`.
+
+### `Missing spec` separado da disponibilidade em `check-docs`
+
+Comando: `cargo test -p xtask --test submodule_availability check_docs_keeps_missing_spec_separate_from_submodule_availability -- --exact --nocapture`
+
+RED: exit code 101 contra o baseline; linha 560: resultado `failed`, esperado `inconclusive`. O relatório continha `Missing spec TASK-CI-99`, mas não preservava a inconclusão independente do submódulo indisponível.
+
+GREEN: o mesmo comando, com implementação atual, exit code 0; `1 passed`. O relatório mantém `Missing spec`, a inconclusão de disponibilidade e não gera `task file absent`.
+
+### Destino versionado presente
+
+`check_docs_public_command_accepts_a_present_versioned_submodule_target` passou no baseline legado, portanto não houve RED comportamental válido nem mudança de implementação para esse comportamento já existente. Foi mantido como cobertura de integração pública: exige exit code 0, JSON `passed`, arrays vazios de erros/inconclusões e stderr vazio. Não se registra falha artificial como prova.
+
+### Regressão atual
+
+`cargo test -p xtask --test submodule_availability -- --nocapture` — exit code 0; `12 passed`.
+
+### `.git` file redirecionado ao worktree do umbrella
+
+Given o checkout de `libs/decode` é um worktree sintético dos metadados Git do umbrella, o gitlink aponta para o mesmo SHA `HEAD` e o Git reporta a raiz canonicalizada do checkout; When `check-docs` verifica um alvo existente nesse caminho; Then a disponibilidade do submódulo deve ser inconclusiva, não `Present` nem `Missing`.
+
+Comando RED: `cargo test -p xtask --test submodule_availability check_docs_rejects_umbrella_worktree_as_submodule_checkout -- --exact --nocapture`
+
+RED válido após corrigir a comparação de caminhos da fixture (o ensaio anterior falhou somente por separadores Windows). Exit code 101; `xtask/tests/submodule_availability.rs:378`: `umbrella worktree metadata was accepted as a submodule checkout`; `0 passed; 1 failed`. A fixture também verifica que `rev-parse --show-toplevel` canonicaliza para o caminho de checkout e que `HEAD` é igual ao SHA do gitlink.
+
+Implementação mínima: verificar explicitamente o dono dos metadados Git. `.git` diretório deve resolver ao próprio Git dir do checkout. `.git` arquivo é permitido para submódulos: exige `--show-superproject-working-tree` igual ao umbrella e Git dir canônico dentro do diretório `modules` do Git common dir desse superproject; o metadado não pode ser symlink.
+
+GREEN: `cargo test -p xtask --test submodule_availability check_docs_rejects_umbrella_worktree_as_submodule_checkout -- --exact --nocapture` passou (`1 passed, 19 filtered out`). Regressão de submódulo legítimo: `cargo test -p xtask --test submodule_availability check_docs_accepts_legitimate_submodule_gitfile_metadata -- --exact --nocapture` passou (`1 passed, 19 filtered out`); cria submódulo via `git submodule add` local e verifica o `.git` arquivo convencional.
+
+### Gitfile de um submódulo redirecionado para outro gitdir registrado
+
+Fixture inteiramente local e descartável: cria dois submódulos sintéticos em `libs/one` e `libs/two`, ambos apontando para o mesmo repositório/SHA. Confirma antes da adulteração que ambos passam; depois substitui o `.git` de `libs/one` pelo gitfile de `libs/two`, ajustando apenas `core.worktree` do gitdir de `two` para preservar `--show-toplevel` correto. O SHA e a raiz de checkout continuam idênticos aos que o validador espera.
+
+Comando RED: `rtk bypass cargo test -p xtask --test submodule_availability check_docs_rejects_checkout_gitfile_redirected_to_another_submodule -- --exact --nocapture`
+
+RED observado: exit code 101; `xtask/tests/submodule_availability.rs:490`: `checkout gitfile redirected to another registered submodule was accepted`; `0 passed; 1 failed`. A fixture confirma os dois metadados resolvidos para o mesmo SHA e para a raiz de `libs/one`, então a falha prova que a checagem antiga aprovava o gitdir errado, não um checkout divergente ou uma raiz errada.
+
+Correção mínima: para `.git` em formato file, comparar o gitdir canônico resolvido pelo checkout com o gitdir canônico que Git resolve de `.gitmodules` usando o nome exato da seção do submódulo. Mantém a validação anterior para `.git` como diretório próprio e recusa links para qualquer outro diretório em `modules/`.
+
+GREEN:
+- `cargo test -p xtask --test submodule_availability check_docs_rejects_checkout_gitfile_redirected_to_another_submodule -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`.
+- `cargo test -p xtask --test submodule_availability check_docs_accepts_legitimate_submodule_gitfile_metadata -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`. O teste usa `git submodule add` local e valida o gitfile convencional.
+
+
+Controle dos quatro achados anteriores, confirmados no estado atual do código e cobertos pela suíte pública `xtask/tests/submodule_availability.rs`: seções `.gitmodules` alheias, parser Git para aspas/continuação, arquivo materializado alterado e caminho TASK versionado como diretório. Testes, na mesma ordem: `check_docs_ignores_non_submodule_sections_in_gitmodules`, `check_docs_parses_git_config_quoted_and_continued_submodule_values`, `check_docs_does_not_report_absent_target_for_modified_checkout_file` e `check_docs_reports_directory_at_versioned_task_path_as_inconclusive`. Os três primeiros foram achados comportamentais; o quarto já passava e foi regressão, não RED. A correção separada para Markdown versionado ilegível é coberta por `check_docs_reports_unreadable_versioned_task_markdown_as_inconclusive`.
+
+
+Teste público: `check_docs_reports_nested_submodule_mapping_as_inconclusive`. A fixture cria repositórios Git sintéticos locais: gitlink `libs/decode` e nested gitlink `vendor/nested`, com `.gitmodules` declarando `libs/decode` e `libs/decode/vendor/nested`; o link público aponta para `libs/decode/vendor/nested/docs/present.md`.
+
+Comando RED: `cargo test -p xtask --test submodule_availability check_docs_reports_nested_submodule_mapping_as_inconclusive -- --exact --nocapture`
+
+RED válido após corrigir a fixture local: exit code 101; `xtask/tests/submodule_availability.rs:701`: `nested mapping was silently accepted`. O primeiro ensaio da fixture antes de criar `nested-source/docs` falhou por arquivo ausente (falha técnica, não usada como evidência).
+
+Correção mínima: `submodule_for_target` agora distingue mapeamento único de ambiguidade e retorna todos os caminhos candidatos; `check-docs` registra `gitmodules_invalid` inconclusivo com documento, destino e caminhos ambíguos nos detalhes, sem escolher um candidato ou passar caminho relativo vazio ao verificador.
+
+GREEN: o mesmo comando terminou com exit code 0; `1 passed, 12 filtered out`. A asserção verifica inconclusão JSON, categoria, documento/destino, ambos os caminhos no contexto, ausência de falso `Missing link` e diagnóstico textual.
+
+### Identidade sintética para fixtures Git — RED pre-fix observado no CI
+
+O oráculo RED pre-fix é o CI do commit `1aad196bf8f6fa7caf38f70459202bfc9c1f111e`, antes de adicionar o isolamento de HOME/configuração Git e a identidade sintética ao helper. A falha foi observada em dois runners, com a mesma suíte e o comando `cargo test --package xtask --locked`:
+
+- Ubuntu 22.04, job [146635068544](https://github.com/jimmykedlyn/vynamp/actions/runs/47820969388/job/146635068544): `check_docs_parses_git_config_quoted_and_continued_submodule_values` e `check_docs_public_command_reports_divergent_checkout_as_inconclusive` falharam ao fazer commits da fixture com `Author identity unknown`; o Git reportou `fatal: empty ident name ... not allowed`. Resultado: `19 passed; 2 failed`.
+- Windows 2022, job [146635068558](https://github.com/jimmykedlyn/vynamp/actions/runs/47820969388/job/146635068558): os mesmos dois testes falharam nos commits da fixture com `Author identity unknown` e `fatal: unable to auto-detect email address`. Resultado: `19 passed; 2 failed`.
+
+Esses logs são o RED factual da identidade da fixture anterior; não dependiam dos ajustes de HOME/USERPROFILE/XDG_CONFIG_HOME posteriormente incluídos no helper. A falha agregada do CI Gate (job `146637514763`) foi consequência dessas falhas de plataforma, não uma falha independente. Não alego uma execução RED local dos testes existentes contra o helper anterior.
+
+### EMAIL herdado — regressão comportamental
+
+Dado que o processo do teste herda `EMAIL=inherited@example.invalid`, quando `Fixture::git` executa Git e cria um commit sintético, então o valor herdado não fica visível ao processo Git e o commit usa `fixture@example.invalid`.
+
+RED local real, antes de alterar o helper: `cargo test -p xtask --test submodule_availability fixture_git_does_not_inherit_email_and_commits_with_synthetic_identity -- --exact --nocapture` terminou com exit code 101. A saída da asserção foi `left: "inherited@example.invalid"`, `right: ""` no probe do ambiente, provando que o processo Git recebia EMAIL herdado.
+
+Correção mínima: `Fixture::git` remove `EMAIL` no ambiente do processo Git e continua fornecendo a identidade sintética com opções `git -c`; `Fixture::run_xtask` também remove `EMAIL` do ambiente do comando filho. Não se altera configuração Git global nem o ambiente persistente do runner.
+
+GREEN: o mesmo teste com `EMAIL=inherited@example.invalid` passou (`1 passed, 21 filtered out`); ele verifica tanto a remoção de EMAIL no processo Git quanto o email de autoria do commit sintético.
