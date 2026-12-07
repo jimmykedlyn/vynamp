@@ -154,127 +154,155 @@ struct SubmoduleSection {
 
 /// Parse submodule paths and repository URLs from `.gitmodules`, failing closed on ambiguity.
 fn submodule_config(root: &Path) -> SubmoduleConfig {
-    let body = match fs::read_to_string(root.join(".gitmodules")) {
-        Ok(body) => body,
+    let parsed = match git_output(
+        root,
+        &[
+            "config",
+            "--file",
+            ".gitmodules",
+            "--null",
+            "--list",
+            "--no-includes",
+        ],
+    ) {
+        Ok(output) if output.status.success() => output.stdout,
+        Ok(output) => {
+            let details = format!(
+                "invalid .gitmodules configuration: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            let mut config = SubmoduleConfig {
+                entries: Vec::new(),
+                issues: vec![(None, details)],
+            };
+            if let Ok(body) = fs::read_to_string(root.join(".gitmodules")) {
+                for line in body.lines().map(str::trim) {
+                    if line.starts_with("[submodule \"")
+                        && let Some(name) = line
+                            .strip_prefix("[submodule \"")
+                            .and_then(|value| value.strip_suffix("\"]"))
+                    {
+                        config.entries.push(SubmoduleEntry {
+                            name: name.to_owned(),
+                            url: String::new(),
+                            path: None,
+                        });
+                    }
+                }
+            }
+            return config;
+        }
         Err(error) => {
             return SubmoduleConfig {
                 entries: Vec::new(),
-                issues: vec![(None, format!("cannot read .gitmodules: {error}"))],
+                issues: vec![(None, format!("cannot parse .gitmodules: {error}"))],
             };
         }
     };
     let mut result = SubmoduleConfig::default();
-    let mut section: Option<SubmoduleSection> = None;
-    let flush = |section: Option<SubmoduleSection>, result: &mut SubmoduleConfig| {
-        let Some(SubmoduleSection {
-            name,
-            path,
-            url,
-            duplicate_path,
-            duplicate_url,
-        }) = section
-        else {
-            return;
-        };
-        let path_buf = path.as_deref().and_then(safe_submodule_path);
-        if duplicate_path {
-            result.issues.push((
-                path_buf.clone(),
-                format!("duplicate path in submodule section {name}"),
-            ));
-        }
-        if duplicate_url {
-            result.issues.push((
-                path_buf.clone(),
-                format!("duplicate url in submodule section {name}"),
-            ));
-        }
-        if path.is_none() {
-            result
-                .issues
-                .push((None, format!("submodule section {name} has no path")));
-        } else if path_buf.is_none() {
+    let mut sections: BTreeMap<String, SubmoduleSection> = BTreeMap::new();
+    for record in parsed
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+    {
+        let Some(separator) = record.iter().position(|byte| *byte == b'\n') else {
             result.issues.push((
                 None,
-                format!(
-                    "submodule section {name} has unsafe path {}",
-                    path.as_deref().unwrap_or("")
-                ),
+                "malformed git config record in .gitmodules".to_owned(),
             ));
-        }
-        if url.is_none() {
-            result.issues.push((
-                path_buf.clone(),
-                format!("submodule section {name} has no url"),
-            ));
-        }
-        result.entries.push(SubmoduleEntry {
-            name,
-            url: url.unwrap_or_default(),
-            path: path_buf,
-        });
-    };
-    for raw_line in body.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
-        }
-        if line.starts_with('[') {
-            flush(section.take(), &mut result);
-            let name = line
-                .strip_prefix("[submodule \"")
-                .and_then(|value| value.strip_suffix("\"]"))
-                .filter(|value| !value.is_empty());
-            match name {
-                Some(name) => {
-                    section = Some(SubmoduleSection {
-                        name: name.to_owned(),
-                        path: None,
-                        url: None,
-                        duplicate_path: false,
-                        duplicate_url: false,
-                    });
-                }
-                None => result
+        };
+        let (key, value) = record.split_at(separator);
+        let key = match std::str::from_utf8(key) {
+            Ok(key) => key,
+            Err(error) => {
+                result
                     .issues
-                    .push((None, format!("invalid .gitmodules section: {line}"))),
+                    .push((None, format!("non-UTF-8 key in .gitmodules: {error}")));
+                continue;
             }
+        };
+        let value = match std::str::from_utf8(&value[1..]) {
+            Ok(value) => value.to_owned(),
+            Err(error) => {
+                result
+                    .issues
+                    .push((None, format!("non-UTF-8 value in .gitmodules: {error}")));
+                continue;
+            }
+        };
+        let Some(submodule_key) = key.strip_prefix("submodule.") else {
+            continue;
+        };
+        let Some((name, field)) = submodule_key.rsplit_once('.') else {
+            continue;
+        };
+        if name.is_empty() {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            result
-                .issues
-                .push((None, format!("invalid .gitmodules entry: {line}")));
-            continue;
-        };
-        let key = key.trim();
-        let value = value.trim();
-        let value = if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
-            &value[1..value.len() - 1]
-        } else {
-            value
-        };
-        let Some(section) = section.as_mut() else {
-            result.issues.push((
-                None,
-                format!(".gitmodules key outside submodule section: {key}"),
-            ));
-            continue;
-        };
-        match key {
+        let section = sections
+            .entry(name.to_owned())
+            .or_insert_with(|| SubmoduleSection {
+                name: name.to_owned(),
+                path: None,
+                url: None,
+                duplicate_path: false,
+                duplicate_url: false,
+            });
+        match field {
             "path" => {
-                if section.path.replace(value.to_owned()).is_some() {
+                if section.path.replace(value).is_some() {
                     section.duplicate_path = true;
                 }
             }
-            "url" if section.url.replace(value.to_owned()).is_some() => {
+            "url" if section.url.replace(value).is_some() => {
                 section.duplicate_url = true;
             }
             "url" => {}
             _ => {}
         }
     }
-    flush(section, &mut result);
+    for section in sections.into_values() {
+        let path = section.path.as_deref().and_then(safe_submodule_path);
+        if section.duplicate_path {
+            result.issues.push((
+                path.clone(),
+                format!("duplicate path in submodule section {}", section.name),
+            ));
+        }
+        if section.duplicate_url {
+            result.issues.push((
+                path.clone(),
+                format!("duplicate url in submodule section {}", section.name),
+            ));
+        }
+        if section.path.is_none() {
+            result.issues.push((
+                None,
+                format!("submodule section {} has no path", section.name),
+            ));
+        } else if path.is_none() {
+            result.issues.push((
+                None,
+                format!(
+                    "submodule section {} has unsafe path {}",
+                    section.name,
+                    section.path.as_deref().unwrap_or("")
+                ),
+            ));
+        }
+        if section.url.is_none() {
+            result.issues.push((
+                path.clone(),
+                format!("submodule section {} has no url", section.name),
+            ));
+        }
+        result.entries.push(SubmoduleEntry {
+            name: section.name,
+            url: section.url.unwrap_or_default(),
+            path,
+        });
+    }
 
     let mut seen_paths = BTreeSet::new();
     for entry in &result.entries {
@@ -676,7 +704,13 @@ fn submodule_target(root: &Path, entry: &SubmoduleEntry, target: &Path) -> Targe
         if item.mode == "160000" {
             continue;
         }
-        if !materialized_tree_entry(&checkout, &canonical_checkout, &item.path, &item.mode) {
+        if !materialized_tree_entry(
+            &checkout,
+            &canonical_checkout,
+            &item.path,
+            &item.mode,
+            &item.oid,
+        ) {
             return incomplete(
                 "checkout_partial",
                 format!(
@@ -700,7 +734,30 @@ fn submodule_target(root: &Path, entry: &SubmoduleEntry, target: &Path) -> Targe
     TargetStatus::Missing
 }
 
-fn materialized_tree_entry(root: &Path, canonical_root: &Path, path: &Path, mode: &str) -> bool {
+fn hash_worktree_blob(root: &Path, path: &Path) -> Result<String> {
+    let mut command = std::process::Command::new("git");
+    scrub_git_env(&mut command);
+    let path_text = path.to_str().context("Checkout path is not valid UTF-8")?;
+    let output = command
+        .args(["hash-object", "--path", path_text, "--", path_text])
+        .current_dir(root)
+        .output()
+        .context("Start git hash-object for checkout file")?;
+    ensure!(
+        output.status.success(),
+        "git hash-object failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn materialized_tree_entry(
+    root: &Path,
+    canonical_root: &Path,
+    path: &Path,
+    mode: &str,
+    expected_oid: &str,
+) -> bool {
     let file_path = root.join(path);
     let Ok(metadata) = fs::symlink_metadata(&file_path) else {
         return false;
@@ -714,7 +771,13 @@ fn materialized_tree_entry(root: &Path, canonical_root: &Path, path: &Path, mode
     if mode == "120000" {
         return metadata.file_type().is_symlink();
     }
-    !metadata.file_type().is_symlink() && metadata.is_file()
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return false;
+    }
+    match hash_worktree_blob(root, path) {
+        Ok(oid) => oid.eq_ignore_ascii_case(expected_oid),
+        Err(_) => false,
+    }
 }
 
 /// Find a task repository by its declared URL, rejecting duplicate and malformed mappings.
@@ -1076,12 +1139,21 @@ pub fn spec(root: &Path) -> Result<()> {
                     let checkout =
                         root.join(entry.path.as_ref().context("Submodule path missing")?);
                     let checkout_task = checkout.join(&target);
-                    if !checkout_task.is_file() {
-                        c.errors.push(format!("Inconclusive [checkout_partial] {} task_id {id}: versioned task Markdown is not materialized", entry.path.as_ref().map_or_else(|| "unknown".to_owned(), |path| path.display().to_string())));
-                        c.inconclusive.push(json!({"category":"checkout_partial","repository":entry.name,"path":entry.path,"task_id":id,"details":"versioned task Markdown is not materialized"}));
-                        None
-                    } else {
-                        Some(text(&checkout_task)?)
+                    match text(&checkout_task) {
+                        Ok(body) => Some(body),
+                        Err(error) => {
+                            let details =
+                                format!("versioned task Markdown is not readable: {error}");
+                            c.errors.push(format!(
+                                "Inconclusive [checkout_partial] {} task_id {id}: {details}",
+                                entry.path.as_ref().map_or_else(
+                                    || "unknown".to_owned(),
+                                    |path| path.display().to_string()
+                                )
+                            ));
+                            c.inconclusive.push(json!({"category":"checkout_partial","repository":entry.name,"path":entry.path,"task_id":id,"details":details}));
+                            None
+                        }
                     }
                 }
                 TargetStatus::Missing => {

@@ -270,6 +270,14 @@ impl Fixture {
     }
 
     fn add_module_gitlink(&self, files: &[(&str, &str)], checkout: bool) {
+        let files = files
+            .iter()
+            .map(|(path, body)| (*path, body.as_bytes()))
+            .collect::<Vec<_>>();
+        self.add_module_gitlink_bytes(&files, checkout);
+    }
+
+    fn add_module_gitlink_bytes(&self, files: &[(&str, &[u8])], checkout: bool) {
         let source = self._temp.path().join("module-source");
         fs::create_dir_all(&source).unwrap();
         Self::git(&source, &["init", "-q"]);
@@ -457,8 +465,10 @@ fn check_docs_does_not_ignore_global_gitmodules_issue_for_known_submodule_link()
     fixture.initialize_docs_fixture();
     fixture.add_module_gitlink(&[("docs/present.md", "versioned target\n")], true);
     let gitmodules_path = fixture.root.join(".gitmodules");
-    let mut gitmodules = fs::read_to_string(&gitmodules_path).unwrap();
-    gitmodules.push_str("invalid entry without a section\n");
+    let gitmodules = fs::read_to_string(&gitmodules_path).unwrap();
+    let gitmodules = format!(
+        "{gitmodules}[submodule \"broken-mapping\"]\n\turl = https://example.invalid/vynamp-broken.git\n"
+    );
     fs::write(gitmodules_path, gitmodules).unwrap();
     fixture.add_probe_link("libs/decode/docs/present.md");
 
@@ -490,6 +500,280 @@ fn check_docs_does_not_ignore_global_gitmodules_issue_for_known_submodule_link()
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Inconclusive [gitmodules_invalid]"));
     assert!(stderr.contains("INDEX.md"));
+}
+
+#[test]
+fn check_docs_ignores_non_submodule_sections_in_gitmodules() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    fixture.add_module_gitlink(&[("docs/present.md", "# Present target\n")], true);
+    let checkout = fixture.root.join("libs/decode");
+    let sha = Fixture::git_text(&checkout, &["rev-parse", "HEAD"]);
+    let gitmodules_path = fixture.root.join(".gitmodules");
+    let config = "[core]\n\trepositoryformatversion = 0\n[submodule \"libs/decode\"]\n\tpath = libs/decode\n\turl = https://example.invalid/vynamp-decode.git\n[core]\n\tbare = false\n";
+    fs::write(&gitmodules_path, config).unwrap();
+    let parsed = Fixture::git(
+        &fixture.root,
+        &["config", "--file", ".gitmodules", "--null", "--list"],
+    );
+    assert!(
+        parsed.status.success(),
+        "fixture must be valid Git config: {}",
+        String::from_utf8_lossy(&parsed.stderr)
+    );
+    Fixture::git(&checkout, &["checkout", "--detach", &sha]);
+    fixture.add_probe_link("libs/decode/docs/present.md");
+    fixture.add_probe_link("missing-local.md");
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"], "failed", "{report:#}");
+    assert!(
+        report["errors"]
+            .to_string()
+            .contains("Missing link INDEX.md: missing-local.md"),
+        "{report:#}"
+    );
+    assert!(
+        report["inconclusive"].as_array().unwrap().is_empty(),
+        "{report:#}"
+    );
+    assert!(
+        !report["errors"]
+            .to_string()
+            .contains("libs/decode/docs/present.md"),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn check_docs_parses_git_config_quoted_and_continued_submodule_values() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    fixture.add_module_gitlink(&[("docs/present.md", "versioned target\n")], true);
+    let config = r#"[submodule "decode\"module"]
+	path = "libs/deco\
+de"
+	url = "https://example.invalid/group\"name/vynamp-decode.git"
+"#;
+    fs::write(fixture.root.join(".gitmodules"), config).unwrap();
+    let parsed = Fixture::git(
+        &fixture.root,
+        &["config", "--file", ".gitmodules", "--null", "--list"],
+    );
+    assert!(
+        parsed.status.success(),
+        "fixture must be valid Git config: {}",
+        String::from_utf8_lossy(&parsed.stderr)
+    );
+    let values = String::from_utf8(parsed.stdout).unwrap();
+    assert!(
+        values.contains("libs/decode\0"),
+        "Git should fold the continuation: {values:?}"
+    );
+    let checkout = fixture.root.join("libs/decode");
+    fs::write(checkout.join("docs/present.md"), "# Present target\n").unwrap();
+    let module = Fixture::git(&checkout, &["add", "docs/present.md"]);
+    assert!(module.status.success());
+    let module = Fixture::git(&checkout, &["commit", "-q", "-m", "materialize target"]);
+    assert!(module.status.success());
+    let sha = Fixture::git_text(&checkout, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{sha},libs/decode");
+    Fixture::git(
+        &fixture.root,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    fs::write(
+        fixture.root.join("libs/decode/docs/present.md"),
+        "# Present target\n",
+    )
+    .unwrap();
+    fixture.add_probe_link("libs/decode/docs/present.md");
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "report parse failed: {error}; stdout={}; stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    assert!(
+        output.status.success(),
+        "{report:#}; {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(report["result"], "passed", "{report:#}");
+    assert!(
+        report["inconclusive"].as_array().unwrap().is_empty(),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn check_docs_does_not_report_absent_target_for_modified_checkout_file() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    fixture.add_module_gitlink(
+        &[
+            ("README.md", "original\n"),
+            ("docs/present.md", "present\n"),
+        ],
+        true,
+    );
+    fs::write(
+        fixture.root.join("libs/decode/README.md"),
+        "modified locally\n",
+    )
+    .unwrap();
+    fixture.add_probe_link("libs/decode/docs/absent.md");
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"], "inconclusive", "{report:#}");
+    let diagnostic = report["inconclusive"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["document"] == "INDEX.md")
+        .expect("diagnostic must name affected document");
+    assert_eq!(diagnostic["category"], "checkout_partial", "{report:#}");
+    assert_eq!(diagnostic["path"], "libs/decode");
+    assert_eq!(diagnostic["target"], "libs/decode/docs/absent.md");
+    assert!(
+        !report["errors"]
+            .to_string()
+            .contains("Missing link INDEX.md"),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn check_docs_reports_unreadable_versioned_task_markdown_as_inconclusive() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    let backlog_path = fixture.root.join("tasks/backlog.json");
+    let mut backlog: Value = serde_json::from_slice(&fs::read(&backlog_path).unwrap()).unwrap();
+    backlog["tasks"][0]["repo"] = json!("vynamp-decode");
+    backlog["tasks"][0]["module"] = json!("vynamp-decode");
+    fs::write(backlog_path, backlog.to_string()).unwrap();
+    fixture.add_module_gitlink_bytes(&[("tasks/items/TASK-CI-99.md", &[0xff, 0xfe])], true);
+    fixture.add_probe_link("libs/decode/tasks/items/TASK-CI-99.md");
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "report parse failed: {error}; stdout={}; stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    assert_eq!(report["result"], "inconclusive", "{report:#}");
+    let diagnostic = report["inconclusive"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["task_id"] == "TASK-CI-99")
+        .expect("diagnostic must name affected TASK");
+    assert_eq!(diagnostic["category"], "checkout_partial", "{report:#}");
+    assert!(
+        diagnostic["details"]
+            .as_str()
+            .unwrap()
+            .contains("versioned task Markdown is not readable"),
+        "{report:#}"
+    );
+    assert!(
+        !report["errors"]
+            .to_string()
+            .contains("TASK-CI-99 task file absent"),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn check_docs_reports_directory_at_versioned_task_path_as_inconclusive() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    let backlog_path = fixture.root.join("tasks/backlog.json");
+    let mut backlog: Value = serde_json::from_slice(&fs::read(&backlog_path).unwrap()).unwrap();
+    backlog["tasks"][0]["repo"] = json!("vynamp-decode");
+    backlog["tasks"][0]["module"] = json!("vynamp-decode");
+    fs::write(backlog_path, backlog.to_string()).unwrap();
+    let source = fixture._temp.path().join("directory-module-source");
+    fs::create_dir_all(&source).unwrap();
+    Fixture::git(&source, &["init", "-q"]);
+    Fixture::git(&source, &["config", "user.email", "test@example.invalid"]);
+    Fixture::git(&source, &["config", "user.name", "Tooling Test"]);
+    fs::create_dir_all(source.join("tasks/items/TASK-CI-99.md")).unwrap();
+    fs::write(
+        source.join("tasks/items/TASK-CI-99.md/child.txt"),
+        "directory target\n",
+    )
+    .unwrap();
+    Fixture::git(&source, &["add", "."]);
+    Fixture::git(
+        &source,
+        &["commit", "-q", "-m", "directory at task markdown path"],
+    );
+    let sha = Fixture::git_text(&source, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{sha},libs/decode");
+    Fixture::git(
+        &fixture.root,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    let checkout = fixture.root.join("libs/decode");
+    fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+    Fixture::git(
+        &source,
+        &[
+            "clone",
+            "-q",
+            "--no-hardlinks",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    fixture.add_probe_link("libs/decode/tasks/items/TASK-CI-99.md");
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "report parse failed: {error}; stdout={}; stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    assert_eq!(report["result"], "inconclusive", "{report:#}");
+    let diagnostic = report["inconclusive"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["task_id"] == "TASK-CI-99")
+        .expect("diagnostic must name affected TASK");
+    assert_eq!(diagnostic["category"], "checkout_partial", "{report:#}");
+    assert!(
+        diagnostic["details"]
+            .as_str()
+            .unwrap()
+            .contains("versioned task Markdown is not readable"),
+        "{report:#}"
+    );
+    assert!(
+        !report["errors"]
+            .to_string()
+            .contains("TASK-CI-99 task file absent"),
+        "{report:#}"
+    );
 }
 
 #[test]
