@@ -252,15 +252,21 @@ Correção mínima: `submodule_for_target` agora distingue mapeamento único de 
 
 GREEN: o mesmo comando terminou com exit code 0; `1 passed, 12 filtered out`. A asserção verifica inconclusão JSON, categoria, documento/destino, ambos os caminhos no contexto, ausência de falso `Missing link` e diagnóstico textual.
 
-### Identidade sintética para fixtures Git
+### Identidade sintética para fixtures Git — RED pre-fix observado no CI
 
-Comando RED, executado depois de isolar `GIT_CONFIG_GLOBAL`, configuração de sistema e HOME/USERPROFILE/XDG_CONFIG_HOME no diretório temporário da fixture, sem identidade global herdada:
-`cargo test -p xtask --test submodule_availability check_docs_parses_git_config_quoted_and_continued_submodule_values -- --exact --nocapture`
+O oráculo RED pre-fix é o CI do commit `1aad196bf8f6fa7caf38f70459202bfc9c1f111e`, antes de adicionar o isolamento de HOME/configuração Git e a identidade sintética ao helper. A falha foi observada em dois runners, com a mesma suíte e o comando `cargo test --package xtask --locked`:
 
-RED: exit code 101; `0 passed; 1 failed; 20 filtered out`. Falha em `xtask/tests/submodule_availability.rs:37`: `git ["commit", "-q", "-m", "materialize target"] failed: Author identity unknown`, seguido por `fatal: unable to auto-detect email address`. A fixture reproduziu a dependência de identidade global no commit sintético.
+- Ubuntu 22.04, job [146635068544](https://github.com/jimmykedlyn/vynamp/actions/runs/47820969388/job/146635068544): `check_docs_parses_git_config_quoted_and_continued_submodule_values` e `check_docs_public_command_reports_divergent_checkout_as_inconclusive` falharam ao fazer commits da fixture com `Author identity unknown`; o Git reportou `fatal: empty ident name ... not allowed`. Resultado: `19 passed; 2 failed`.
+- Windows 2022, job [146635068558](https://github.com/jimmykedlyn/vynamp/actions/runs/47820969388/job/146635068558): os mesmos dois testes falharam nos commits da fixture com `Author identity unknown` e `fatal: unable to auto-detect email address`. Resultado: `19 passed; 2 failed`.
 
-Correção: o helper `Fixture::git` fornece a identidade `Vynamp Fixture <fixture@example.invalid>` por opção `git -c` em cada invocação. O ambiente Git global/sistema permanece isolado no diretório temporário; nenhuma configuração global nem identidade real é alterada ou adicionada.
+Esses logs são o RED factual da identidade da fixture anterior; não dependiam dos ajustes de HOME/USERPROFILE/XDG_CONFIG_HOME posteriormente incluídos no helper. A falha agregada do CI Gate (job `146637514763`) foi consequência dessas falhas de plataforma, não uma falha independente. Não alego uma execução RED local dos testes existentes contra o helper anterior.
 
-GREEN sem identidade global herdada:
-- `cargo test -p xtask --test submodule_availability check_docs_parses_git_config_quoted_and_continued_submodule_values -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`.
-- `cargo test -p xtask --test submodule_availability check_docs_public_command_reports_divergent_checkout_as_inconclusive -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`.
+### EMAIL herdado — regressão comportamental
+
+Dado que o processo do teste herda `EMAIL=inherited@example.invalid`, quando `Fixture::git` executa Git e cria um commit sintético, então o valor herdado não fica visível ao processo Git e o commit usa `fixture@example.invalid`.
+
+RED local real, antes de alterar o helper: `cargo test -p xtask --test submodule_availability fixture_git_does_not_inherit_email_and_commits_with_synthetic_identity -- --exact --nocapture` terminou com exit code 101. A saída da asserção foi `left: "inherited@example.invalid"`, `right: ""` no probe do ambiente, provando que o processo Git recebia EMAIL herdado.
+
+Correção mínima: `Fixture::git` remove `EMAIL` no ambiente do processo Git e continua fornecendo a identidade sintética com opções `git -c`; `Fixture::run_xtask` também remove `EMAIL` do ambiente do comando filho. Não se altera configuração Git global nem o ambiente persistente do runner.
+
+GREEN: o mesmo teste com `EMAIL=inherited@example.invalid` passou (`1 passed, 21 filtered out`); ele verifica tanto a remoção de EMAIL no processo Git quanto o email de autoria do commit sintético.

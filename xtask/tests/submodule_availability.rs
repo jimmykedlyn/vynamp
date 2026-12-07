@@ -28,6 +28,7 @@ impl Fixture {
             }
         }
         command
+            .env_remove("EMAIL")
             .env("GIT_CONFIG_GLOBAL", root.join(".no-global-gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HOME", root)
@@ -338,6 +339,7 @@ impl Fixture {
                 command.env_remove(name);
             }
         }
+        command.env_remove("EMAIL");
         command
             .arg("--root")
             .arg(&self.root)
@@ -345,6 +347,53 @@ impl Fixture {
             .output()
             .unwrap()
     }
+}
+
+#[test]
+fn fixture_git_does_not_inherit_email_and_commits_with_synthetic_identity() {
+    const CHILD_MARKER: &str = "VYNAMP_FIXTURE_EMAIL_TEST_CHILD";
+    const INHERITED_EMAIL: &str = "inherited@example.invalid";
+
+    if std::env::var_os(CHILD_MARKER).is_none() {
+        // The test harness executable is the process that owns this test.
+        let executable = std::env::current_exe().unwrap();
+        // The child process is expected to start successfully in this test environment.
+        let output = Command::new(executable)
+            .arg("--exact")
+            .arg("fixture_git_does_not_inherit_email_and_commits_with_synthetic_identity")
+            .arg("--nocapture")
+            .env(CHILD_MARKER, "1")
+            .env("EMAIL", INHERITED_EMAIL)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child test failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let fixture = Fixture::new();
+    Fixture::git(&fixture.root, &["init", "-q"]);
+    let output = Fixture::git(
+        &fixture.root,
+        &[
+            "-c",
+            "alias.email-probe=!printf '%s' \"$EMAIL\"",
+            "email-probe",
+        ],
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+
+    fs::write(fixture.root.join("README.md"), "synthetic fixture\n").unwrap();
+    Fixture::git(&fixture.root, &["add", "README.md"]);
+    Fixture::git(&fixture.root, &["commit", "-q", "-m", "fixture identity"]);
+    assert_eq!(
+        Fixture::git_text(&fixture.root, &["show", "-s", "--format=%ae", "HEAD"]),
+        "fixture@example.invalid"
+    );
 }
 
 #[test]
