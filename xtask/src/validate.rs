@@ -388,7 +388,7 @@ fn git_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn validate_checkout_metadata(root: &Path, checkout: &Path) -> Result<()> {
+fn validate_checkout_metadata(root: &Path, checkout: &Path, submodule_name: &str) -> Result<()> {
     let metadata_path = checkout.join(".git");
     let metadata = fs::symlink_metadata(&metadata_path).context("checkout has no Git metadata")?;
     ensure!(
@@ -445,9 +445,28 @@ fn validate_checkout_metadata(root: &Path, checkout: &Path) -> Result<()> {
         .join("modules")
         .canonicalize()
         .context("superproject has no local submodule metadata directory")?;
+    let registered_git_dir = PathBuf::from(
+        String::from_utf8(git_stdout(
+            root.as_path(),
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                &format!("modules/{submodule_name}"),
+            ],
+        )?)?
+        .trim(),
+    );
+    let registered_git_dir = registered_git_dir
+        .canonicalize()
+        .context("cannot resolve registered submodule Git directory")?;
     ensure!(
-        git_dir.starts_with(&modules_dir),
-        "checkout Git directory is not registered as a submodule"
+        registered_git_dir.starts_with(&modules_dir),
+        "registered submodule Git directory is outside superproject modules"
+    );
+    ensure!(
+        git_dir == registered_git_dir,
+        "checkout Git directory is not the one registered for this submodule"
     );
     Ok(())
 }
@@ -638,7 +657,7 @@ fn submodule_target(root: &Path, entry: &SubmoduleEntry, target: &Path) -> Targe
         }
         Some(Ok(_)) => {}
     }
-    if let Err(error) = validate_checkout_metadata(root, &checkout) {
+    if let Err(error) = validate_checkout_metadata(root, &checkout, &entry.name) {
         return incomplete(
             "checkout_partial",
             format!("invalid checkout metadata: {error:#}"),

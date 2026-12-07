@@ -224,6 +224,21 @@ Implementação mínima: verificar explicitamente o dono dos metadados Git. `.gi
 
 GREEN: `cargo test -p xtask --test submodule_availability check_docs_rejects_umbrella_worktree_as_submodule_checkout -- --exact --nocapture` passou (`1 passed, 19 filtered out`). Regressão de submódulo legítimo: `cargo test -p xtask --test submodule_availability check_docs_accepts_legitimate_submodule_gitfile_metadata -- --exact --nocapture` passou (`1 passed, 19 filtered out`); cria submódulo via `git submodule add` local e verifica o `.git` arquivo convencional.
 
+### Gitfile de um submódulo redirecionado para outro gitdir registrado
+
+Fixture inteiramente local e descartável: cria dois submódulos sintéticos em `libs/one` e `libs/two`, ambos apontando para o mesmo repositório/SHA. Confirma antes da adulteração que ambos passam; depois substitui o `.git` de `libs/one` pelo gitfile de `libs/two`, ajustando apenas `core.worktree` do gitdir de `two` para preservar `--show-toplevel` correto. O SHA e a raiz de checkout continuam idênticos aos que o validador espera.
+
+Comando RED: `rtk bypass cargo test -p xtask --test submodule_availability check_docs_rejects_checkout_gitfile_redirected_to_another_submodule -- --exact --nocapture`
+
+RED observado: exit code 101; `xtask/tests/submodule_availability.rs:490`: `checkout gitfile redirected to another registered submodule was accepted`; `0 passed; 1 failed`. A fixture confirma os dois metadados resolvidos para o mesmo SHA e para a raiz de `libs/one`, então a falha prova que a checagem antiga aprovava o gitdir errado, não um checkout divergente ou uma raiz errada.
+
+Correção mínima: para `.git` em formato file, comparar o gitdir canônico resolvido pelo checkout com o gitdir canônico que Git resolve de `.gitmodules` usando o nome exato da seção do submódulo. Mantém a validação anterior para `.git` como diretório próprio e recusa links para qualquer outro diretório em `modules/`.
+
+GREEN:
+- `cargo test -p xtask --test submodule_availability check_docs_rejects_checkout_gitfile_redirected_to_another_submodule -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`.
+- `cargo test -p xtask --test submodule_availability check_docs_accepts_legitimate_submodule_gitfile_metadata -- --exact --nocapture` — exit code 0; `1 passed, 20 filtered out`. O teste usa `git submodule add` local e valida o gitfile convencional.
+
+
 Controle dos quatro achados anteriores, confirmados no estado atual do código e cobertos pela suíte pública `xtask/tests/submodule_availability.rs`: seções `.gitmodules` alheias, parser Git para aspas/continuação, arquivo materializado alterado e caminho TASK versionado como diretório. Testes, na mesma ordem: `check_docs_ignores_non_submodule_sections_in_gitmodules`, `check_docs_parses_git_config_quoted_and_continued_submodule_values`, `check_docs_does_not_report_absent_target_for_modified_checkout_file` e `check_docs_reports_directory_at_versioned_task_path_as_inconclusive`. Os três primeiros foram achados comportamentais; o quarto já passava e foi regressão, não RED. A correção separada para Markdown versionado ilegível é coberta por `check_docs_reports_unreadable_versioned_task_markdown_as_inconclusive`.
 
 

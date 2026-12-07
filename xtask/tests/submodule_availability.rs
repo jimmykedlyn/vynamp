@@ -420,6 +420,94 @@ fn check_docs_rejects_umbrella_worktree_as_submodule_checkout() {
 }
 
 #[test]
+fn check_docs_rejects_checkout_gitfile_redirected_to_another_submodule() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    let source = fixture._temp.path().join("shared-module-source");
+    fs::create_dir_all(source.join("docs")).unwrap();
+    Fixture::git(&source, &["init", "-q"]);
+    Fixture::git(&source, &["config", "user.email", "test@example.invalid"]);
+    Fixture::git(&source, &["config", "user.name", "Tooling Test"]);
+    fs::write(source.join("docs/present.md"), "shared module tree\n").unwrap();
+    Fixture::git(&source, &["add", "."]);
+    Fixture::git(&source, &["commit", "-q", "-m", "shared module fixture"]);
+    for path in ["libs/one", "libs/two"] {
+        Fixture::git(
+            &fixture.root,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                source.to_str().unwrap(),
+                path,
+            ],
+        );
+    }
+    fixture.add_probe_link("libs/one/docs/present.md");
+
+    let one = fixture.root.join("libs/one");
+    let two = fixture.root.join("libs/two");
+    let sha_one = Fixture::git_text(&one, &["rev-parse", "HEAD"]);
+    let sha_two = Fixture::git_text(&two, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        sha_one, sha_two,
+        "the adversarial gitdirs need the same gitlink SHA"
+    );
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+    assert!(
+        output.status.success(),
+        "both registered submodules should initially pass; stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    let git_dir_two = Fixture::git_text(&two, &["rev-parse", "--absolute-git-dir"]);
+    Fixture::git(
+        &fixture.root,
+        &[
+            "--git-dir",
+            &git_dir_two,
+            "config",
+            "core.worktree",
+            one.to_str().unwrap(),
+        ],
+    );
+    fs::copy(two.join(".git"), one.join(".git")).unwrap();
+    assert_eq!(
+        Fixture::git_text(&one, &["rev-parse", "--absolute-git-dir"]),
+        git_dir_two
+    );
+    assert_eq!(Fixture::git_text(&one, &["rev-parse", "HEAD"]), sha_one);
+    assert_eq!(
+        PathBuf::from(Fixture::git_text(&one, &["rev-parse", "--show-toplevel"]))
+            .canonicalize()
+            .unwrap(),
+        one.canonicalize().unwrap()
+    );
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    assert!(
+        !output.status.success(),
+        "checkout gitfile redirected to another registered submodule was accepted"
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"], "inconclusive", "{report:#}");
+    let diagnosis = report["inconclusive"].to_string();
+    assert!(diagnosis.contains("checkout_partial"), "{report:#}");
+    assert!(diagnosis.contains("libs/one"), "{report:#}");
+    assert!(
+        !report["errors"]
+            .to_string()
+            .contains("Missing link INDEX.md"),
+        "{report:#}"
+    );
+}
+
+#[test]
 fn check_docs_accepts_legitimate_submodule_gitfile_metadata() {
     let fixture = Fixture::new();
     fixture.initialize_docs_fixture();
