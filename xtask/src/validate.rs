@@ -10,6 +10,7 @@ use std::{
 #[derive(Default)]
 struct Checks {
     errors: Vec<String>,
+    inconclusive: Vec<Value>,
 }
 impl Checks {
     fn check(&mut self, ok: bool, msg: impl Into<String>) {
@@ -81,7 +82,10 @@ fn repo_dir(root: &Path, repo: &str) -> Option<PathBuf> {
     if repo == "vynamp" {
         return Some(root.to_path_buf());
     }
-    submodule_dir(root, repo).map(|d| root.join(d))
+    submodule_entry_for_repo(&submodule_config(root), repo)
+        .ok()?
+        .path
+        .map(|path| root.join(path))
 }
 /// The repository that owns a task. Absent means the umbrella, which is what every task was
 /// before step 37 assigned the field; the gate has to read both states, and a missing field
@@ -126,20 +130,681 @@ fn normalize(path: &Path) -> PathBuf {
     }
     out.iter().collect()
 }
-/// True when `path` sits inside a submodule that is not checked out.
-///
-/// Step 37 rewrote the umbrella's links to the TASKs it moved: with the modules present the
-/// target is a real file, without them it is a directory that does not exist. A strict
-/// `exists()` would make the gate's verdict depend on whether the clone used `--recursive`,
-/// which is the failure `doc_files` was written to avoid -- so the rule is the same one the
-/// task-markdown check uses: verify what can be seen, refuse to invent a verdict about what
-/// cannot. A submodule that IS checked out gets no such mercy: a broken link inside it is
-/// still a broken link.
-fn inside_absent_submodule(root: &Path, path: &Path) -> bool {
-    let path = normalize(path);
-    submodule_paths(root)
+
+#[derive(Clone, Debug)]
+struct SubmoduleEntry {
+    name: String,
+    url: String,
+    path: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct SubmoduleConfig {
+    entries: Vec<SubmoduleEntry>,
+    issues: Vec<(Option<PathBuf>, String)>,
+}
+
+struct SubmoduleSection {
+    name: String,
+    path: Option<String>,
+    url: Option<String>,
+    duplicate_path: bool,
+    duplicate_url: bool,
+}
+
+/// Parse submodule paths and repository URLs from `.gitmodules`, failing closed on ambiguity.
+fn submodule_config(root: &Path) -> SubmoduleConfig {
+    let body = match fs::read_to_string(root.join(".gitmodules")) {
+        Ok(body) => body,
+        Err(error) => {
+            return SubmoduleConfig {
+                entries: Vec::new(),
+                issues: vec![(None, format!("cannot read .gitmodules: {error}"))],
+            };
+        }
+    };
+    let mut result = SubmoduleConfig::default();
+    let mut section: Option<SubmoduleSection> = None;
+    let flush = |section: Option<SubmoduleSection>, result: &mut SubmoduleConfig| {
+        let Some(SubmoduleSection {
+            name,
+            path,
+            url,
+            duplicate_path,
+            duplicate_url,
+        }) = section
+        else {
+            return;
+        };
+        let path_buf = path.as_deref().and_then(safe_submodule_path);
+        if duplicate_path {
+            result.issues.push((
+                path_buf.clone(),
+                format!("duplicate path in submodule section {name}"),
+            ));
+        }
+        if duplicate_url {
+            result.issues.push((
+                path_buf.clone(),
+                format!("duplicate url in submodule section {name}"),
+            ));
+        }
+        if path.is_none() {
+            result
+                .issues
+                .push((None, format!("submodule section {name} has no path")));
+        } else if path_buf.is_none() {
+            result.issues.push((
+                None,
+                format!(
+                    "submodule section {name} has unsafe path {}",
+                    path.as_deref().unwrap_or("")
+                ),
+            ));
+        }
+        if url.is_none() {
+            result.issues.push((
+                path_buf.clone(),
+                format!("submodule section {name} has no url"),
+            ));
+        }
+        result.entries.push(SubmoduleEntry {
+            name,
+            url: url.unwrap_or_default(),
+            path: path_buf,
+        });
+    };
+    for raw_line in body.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') {
+            flush(section.take(), &mut result);
+            let name = line
+                .strip_prefix("[submodule \"")
+                .and_then(|value| value.strip_suffix("\"]"))
+                .filter(|value| !value.is_empty());
+            match name {
+                Some(name) => {
+                    section = Some(SubmoduleSection {
+                        name: name.to_owned(),
+                        path: None,
+                        url: None,
+                        duplicate_path: false,
+                        duplicate_url: false,
+                    });
+                }
+                None => result
+                    .issues
+                    .push((None, format!("invalid .gitmodules section: {line}"))),
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            result
+                .issues
+                .push((None, format!("invalid .gitmodules entry: {line}")));
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        let value = if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
+            &value[1..value.len() - 1]
+        } else {
+            value
+        };
+        let Some(section) = section.as_mut() else {
+            result.issues.push((
+                None,
+                format!(".gitmodules key outside submodule section: {key}"),
+            ));
+            continue;
+        };
+        match key {
+            "path" => {
+                if section.path.replace(value.to_owned()).is_some() {
+                    section.duplicate_path = true;
+                }
+            }
+            "url" if section.url.replace(value.to_owned()).is_some() => {
+                section.duplicate_url = true;
+            }
+            "url" => {}
+            _ => {}
+        }
+    }
+    flush(section, &mut result);
+
+    let mut seen_paths = BTreeSet::new();
+    for entry in &result.entries {
+        if let Some(path) = &entry.path
+            && !seen_paths.insert(path.clone())
+        {
+            result.issues.push((
+                Some(path.clone()),
+                format!("duplicate submodule path {}", path.display()),
+            ));
+        }
+    }
+    if result.entries.is_empty() {
+        result.issues.push((
+            None,
+            "no submodule sections found in .gitmodules".to_owned(),
+        ));
+    }
+    result
+}
+
+/// Accept only non-empty, relative paths made entirely of ordinary components.
+fn safe_submodule_path(value: &str) -> Option<PathBuf> {
+    if value.is_empty() || value.contains('\\') {
+        return None;
+    }
+    let path = Path::new(value);
+    if path.is_absolute() {
+        return None;
+    }
+    let components: Vec<_> = path.components().collect();
+    if components.is_empty()
+        || components
+            .iter()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(path.to_path_buf())
+}
+
+/// Repository slug used by backlog ownership, derived from the declared submodule URL.
+fn submodule_repo(entry: &SubmoduleEntry) -> Option<&str> {
+    let tail = entry.url.rsplit(['/', ':']).next()?;
+    let slug = tail.strip_suffix(".git").unwrap_or(tail);
+    (!slug.is_empty()).then_some(slug)
+}
+
+#[derive(Debug)]
+enum TargetStatus {
+    Present,
+    Missing,
+    Inconclusive {
+        category: &'static str,
+        details: String,
+    },
+}
+
+#[derive(Debug)]
+struct TreeEntry {
+    mode: String,
+    oid: String,
+    path: PathBuf,
+}
+
+fn git_output(root: &Path, args: &[&str]) -> Result<std::process::Output> {
+    let mut command = std::process::Command::new("git");
+    scrub_git_env(&mut command);
+    command.args(args).current_dir(root);
+    command
+        .output()
+        .with_context(|| format!("Start git {}", args.join(" ")))
+}
+
+fn git_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let output = git_output(root, args)?;
+    ensure!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(output.stdout)
+}
+
+fn parse_tree_entries(bytes: &[u8]) -> Result<Vec<TreeEntry>> {
+    let mut entries = Vec::new();
+    for record in bytes
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+    {
+        let separator = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .context("Malformed git tree entry")?;
+        let (metadata, path) = record.split_at(separator);
+        let path = &path[1..];
+        let metadata = std::str::from_utf8(metadata)?;
+        let mut fields = metadata.split_ascii_whitespace();
+        let mode = fields.next().context("Tree entry mode missing")?.to_owned();
+        let _kind = fields.next().context("Tree entry kind missing")?;
+        let oid = fields
+            .next()
+            .context("Tree entry object missing")?
+            .to_owned();
+        ensure!(fields.next().is_none(), "Malformed git tree metadata");
+        let path = std::str::from_utf8(path)?;
+        let path = safe_submodule_path(path).context("Unsafe path in submodule tree")?;
+        entries.push(TreeEntry { mode, oid, path });
+    }
+    Ok(entries)
+}
+
+fn parse_index_entries(bytes: &[u8]) -> Result<BTreeMap<PathBuf, (String, String)>> {
+    let mut entries = BTreeMap::new();
+    for record in bytes
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+    {
+        let separator = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .context("Malformed git index entry")?;
+        let (metadata, path) = record.split_at(separator);
+        let path = &path[1..];
+        let metadata = std::str::from_utf8(metadata)?;
+        let mut fields = metadata.split_ascii_whitespace();
+        let mode = fields
+            .next()
+            .context("Index entry mode missing")?
+            .to_owned();
+        let oid = fields
+            .next()
+            .context("Index entry object missing")?
+            .to_owned();
+        let stage = fields.next().context("Index entry stage missing")?;
+        ensure!(
+            fields.next().is_none() && stage == "0",
+            "Non-stage-0 submodule checkout index"
+        );
+        let path = safe_submodule_path(std::str::from_utf8(path)?)
+            .context("Unsafe path in submodule index")?;
+        ensure!(
+            entries.insert(path, (mode, oid)).is_none(),
+            "Duplicate submodule checkout index path"
+        );
+    }
+    Ok(entries)
+}
+
+fn incomplete(category: &'static str, details: impl Into<String>) -> TargetStatus {
+    TargetStatus::Inconclusive {
+        category,
+        details: details.into(),
+    }
+}
+
+/// Check the fixed gitlink tree and full local checkout before consulting a destination.
+fn submodule_target(root: &Path, entry: &SubmoduleEntry, target: &Path) -> TargetStatus {
+    let Some(module_path) = entry.path.as_ref() else {
+        return incomplete(
+            "gitmodules_invalid",
+            format!("invalid path in section {}", entry.name),
+        );
+    };
+    let Some(target_text) = target.to_str() else {
+        return incomplete("gitlink_unavailable", "target path is not UTF-8");
+    };
+    let module_text = module_path.to_string_lossy().replace('\\', "/");
+    let target_text = target_text.replace('\\', "/");
+    let index = match git_output(root, &["ls-files", "--stage", "-z"]) {
+        Ok(output) if output.status.success() => output.stdout,
+        Ok(output) => {
+            return incomplete(
+                "gitlink_unavailable",
+                format!(
+                    "umbrella index unreadable: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+            );
+        }
+        Err(error) => {
+            return incomplete(
+                "gitlink_unavailable",
+                format!("umbrella index unreadable: {error}"),
+            );
+        }
+    };
+    let index_records: Vec<_> = index
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .filter(|record| {
+            record
+                .iter()
+                .position(|byte| *byte == b'\t')
+                .is_some_and(|separator| &record[separator + 1..] == module_text.as_bytes())
+        })
+        .collect();
+    if index_records.len() != 1 {
+        return incomplete(
+            "gitlink_unavailable",
+            format!("expected one stage-0 gitlink for {}", module_path.display()),
+        );
+    }
+    let record = index_records[0];
+    let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
+        return incomplete("gitlink_unavailable", "malformed umbrella index entry");
+    };
+    let (metadata, indexed_path) = record.split_at(separator);
+    let indexed_path = &indexed_path[1..];
+    if indexed_path != module_text.as_bytes() {
+        return incomplete("gitlink_unavailable", "umbrella index path is ambiguous");
+    }
+    let Ok(metadata) = std::str::from_utf8(metadata) else {
+        return incomplete(
+            "gitlink_unavailable",
+            "umbrella index metadata is not UTF-8",
+        );
+    };
+    let fields: Vec<_> = metadata.split_ascii_whitespace().collect();
+    if fields.len() != 3 || fields[0] != "160000" || fields[2] != "0" {
+        return incomplete(
+            "gitlink_unavailable",
+            "umbrella index entry is not one stage-0 mode-160000 gitlink",
+        );
+    }
+    let sha = fields[1];
+    if (sha.len() != 40 && sha.len() != 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return incomplete("gitlink_unavailable", "gitlink object ID is invalid");
+    }
+
+    let checkout = root.join(module_path);
+    let metadata = match fs::symlink_metadata(&checkout) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return incomplete(
+                "submodule_unavailable",
+                format!("checkout {} is absent", module_path.display()),
+            );
+        }
+        Err(error) => {
+            return incomplete(
+                "checkout_partial",
+                format!("cannot inspect checkout: {error}"),
+            );
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return incomplete(
+            "checkout_partial",
+            format!("checkout {} is not a real directory", module_path.display()),
+        );
+    }
+    let mut children = match fs::read_dir(&checkout) {
+        Ok(children) => children,
+        Err(error) => {
+            return incomplete("checkout_partial", format!("cannot read checkout: {error}"));
+        }
+    };
+    match children.next() {
+        None => {
+            return incomplete(
+                "submodule_unavailable",
+                format!("checkout {} is an empty placeholder", module_path.display()),
+            );
+        }
+        Some(Err(error)) => {
+            return incomplete("checkout_partial", format!("cannot read checkout: {error}"));
+        }
+        Some(Ok(_)) => {}
+    }
+    if !checkout.join(".git").exists() {
+        return incomplete(
+            "checkout_partial",
+            format!("checkout {} has no Git metadata", module_path.display()),
+        );
+    }
+
+    let head = match git_stdout(&checkout, &["rev-parse", "--verify", "HEAD^{commit}"]) {
+        Ok(value) => String::from_utf8_lossy(&value).trim().to_owned(),
+        Err(error) => {
+            return incomplete(
+                "checkout_partial",
+                format!("invalid checkout metadata: {error}"),
+            );
+        }
+    };
+    if !head.eq_ignore_ascii_case(sha) {
+        return incomplete(
+            "checkout_divergent",
+            format!("HEAD {head} differs from gitlink {sha}"),
+        );
+    }
+    let top = match git_stdout(&checkout, &["rev-parse", "--show-toplevel"]) {
+        Ok(value) => String::from_utf8_lossy(&value).trim().to_owned(),
+        Err(error) => {
+            return incomplete(
+                "checkout_partial",
+                format!("cannot verify checkout root: {error}"),
+            );
+        }
+    };
+    let canonical_checkout = match checkout.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            return incomplete(
+                "checkout_partial",
+                format!("cannot resolve checkout root: {error}"),
+            );
+        }
+    };
+    if Path::new(&top).canonicalize().ok().as_deref() != Some(canonical_checkout.as_path()) {
+        return incomplete(
+            "checkout_partial",
+            "Git metadata resolves to another checkout root",
+        );
+    }
+
+    let sparse = match git_output(&checkout, &["config", "--bool", "core.sparseCheckout"]) {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .eq_ignore_ascii_case("true"),
+        Ok(output) if output.status.code() == Some(1) => false,
+        Ok(output) => {
+            return incomplete(
+                "checkout_partial",
+                format!(
+                    "invalid sparse-checkout metadata: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+            );
+        }
+        Err(error) => {
+            return incomplete(
+                "checkout_partial",
+                format!("cannot inspect sparse-checkout metadata: {error}"),
+            );
+        }
+    };
+    if sparse {
+        return incomplete(
+            "checkout_partial",
+            "sparse checkout does not materialize the complete gitlink tree",
+        );
+    }
+
+    let tree = match git_stdout(&checkout, &["ls-tree", "-r", "-z", "--full-tree", sha])
+        .and_then(|bytes| parse_tree_entries(&bytes))
+    {
+        Ok(tree) => tree,
+        Err(error) => {
+            return incomplete(
+                "gitlink_unavailable",
+                format!("cannot read gitlink tree: {error}"),
+            );
+        }
+    };
+    let index = match git_stdout(&checkout, &["ls-files", "--stage", "-z"])
+        .and_then(|bytes| parse_index_entries(&bytes))
+    {
+        Ok(index) => index,
+        Err(error) => {
+            return incomplete(
+                "checkout_partial",
+                format!("cannot verify checkout index: {error}"),
+            );
+        }
+    };
+    let expected: BTreeMap<_, _> = tree
         .iter()
-        .any(|sub| path.starts_with(root.join(sub)) && !root.join(sub).is_dir())
+        .map(|item| (item.path.clone(), (item.mode.clone(), item.oid.clone())))
+        .collect();
+    if expected != index {
+        return incomplete(
+            "checkout_partial",
+            "checkout index differs from the gitlink tree",
+        );
+    }
+
+    let nested: Vec<_> = tree
+        .iter()
+        .filter(|item| item.mode == "160000")
+        .map(|item| item.path.clone())
+        .collect();
+    let target_path = Path::new(&target_text);
+    if !target_path.components().all(|part| {
+        matches!(part, std::path::Component::Normal(_))
+            || matches!(part, std::path::Component::CurDir)
+    }) {
+        return incomplete("gitlink_unavailable", "target escapes the submodule tree");
+    }
+    if nested
+        .iter()
+        .any(|path| target_path == path || target_path.starts_with(path))
+    {
+        return incomplete("checkout_partial", "target is inside a nested gitlink");
+    }
+    for item in &tree {
+        if item.mode == "160000" {
+            continue;
+        }
+        if !materialized_tree_entry(&checkout, &canonical_checkout, &item.path, &item.mode) {
+            return incomplete(
+                "checkout_partial",
+                format!(
+                    "versioned path {} is not safely materialized",
+                    item.path.display()
+                ),
+            );
+        }
+    }
+
+    let target_entry = tree.iter().find(|item| item.path == target_path);
+    let target_is_directory = tree
+        .iter()
+        .any(|item| item.path.starts_with(target_path) && item.path != target_path);
+    if target_entry.is_some() || target_is_directory || target_path.as_os_str().is_empty() {
+        if target_path.as_os_str().is_empty() {
+            return TargetStatus::Present;
+        }
+        return TargetStatus::Present;
+    }
+    TargetStatus::Missing
+}
+
+fn materialized_tree_entry(root: &Path, canonical_root: &Path, path: &Path, mode: &str) -> bool {
+    let file_path = root.join(path);
+    let Ok(metadata) = fs::symlink_metadata(&file_path) else {
+        return false;
+    };
+    let Ok(resolved_path) = file_path.canonicalize() else {
+        return false;
+    };
+    if !resolved_path.starts_with(canonical_root) {
+        return false;
+    }
+    if mode == "120000" {
+        return metadata.file_type().is_symlink();
+    }
+    !metadata.file_type().is_symlink() && metadata.is_file()
+}
+
+/// Find a task repository by its declared URL, rejecting duplicate and malformed mappings.
+fn submodule_entry_for_repo(
+    config: &SubmoduleConfig,
+    repo: &str,
+) -> Result<SubmoduleEntry, String> {
+    let matching: Vec<_> = config
+        .entries
+        .iter()
+        .filter(|entry| submodule_repo(entry) == Some(repo))
+        .collect();
+    if matching.len() != 1 {
+        return Err(format!(
+            "no .gitmodules entry or ambiguous repository mapping for {repo}"
+        ));
+    }
+    let entry = matching[0];
+    let path = entry
+        .path
+        .as_ref()
+        .ok_or_else(|| format!("repository {repo} has an invalid .gitmodules path"))?;
+    if let Some((_, issue)) = config
+        .issues
+        .iter()
+        .find(|(issue_path, _)| issue_path.as_ref() == Some(path))
+    {
+        return Err(issue.clone());
+    }
+    Ok(entry.clone())
+}
+
+enum SubmoduleTargetMatch {
+    Unique {
+        entry: SubmoduleEntry,
+        relative_target: PathBuf,
+    },
+    Ambiguous {
+        paths: Vec<PathBuf>,
+    },
+}
+
+/// Identify the unique declared submodule containing a normalized umbrella target.
+fn submodule_for_target(
+    config: &SubmoduleConfig,
+    root: &Path,
+    target: &Path,
+) -> Option<SubmoduleTargetMatch> {
+    let relative = target.strip_prefix(root).ok()?;
+    let candidates: Vec<_> = config
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let path = entry.path.as_ref()?;
+            relative
+                .strip_prefix(path)
+                .ok()
+                .map(|inside| (entry, path, inside.to_path_buf()))
+        })
+        .collect();
+    match candidates.as_slice() {
+        [] => None,
+        [(_, _, _), ..] if candidates.len() > 1 => Some(SubmoduleTargetMatch::Ambiguous {
+            paths: candidates
+                .iter()
+                .map(|(_, path, _)| (*path).clone())
+                .collect(),
+        }),
+        [(entry, _, relative_target)] => Some(SubmoduleTargetMatch::Unique {
+            entry: (*entry).clone(),
+            relative_target: relative_target.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// True when `path` is under an unavailable or invalid declared checkout.
+#[cfg(test)]
+fn inside_absent_submodule(root: &Path, path: &Path) -> bool {
+    let config = submodule_config(root);
+    let normalized = normalize(path);
+    let Ok(relative) = normalized.strip_prefix(root) else {
+        return false;
+    };
+    config.entries.iter().any(|entry| {
+        entry
+            .path
+            .as_ref()
+            .is_some_and(|module| relative.starts_with(module) && !root.join(module).is_dir())
+    })
 }
 fn visit(
     id: &str,
@@ -243,6 +908,7 @@ fn lum(color: &str) -> Result<f64> {
 }
 pub fn spec(root: &Path) -> Result<()> {
     let mut c = Checks::default();
+    let config = submodule_config(root);
     let all = doc_files(root)?;
     let md: Vec<_> = all
         .iter()
@@ -263,12 +929,77 @@ pub fn spec(root: &Path) -> Result<()> {
             }
             let target = link.split('#').next().unwrap();
             let dest = p.parent().unwrap().join(target);
-            // Inside a submodule that is not checked out there is nothing to look at; inside
-            // one that is, or anywhere in the umbrella, the link is verified as before.
-            c.check(
-                dest.exists() || inside_absent_submodule(root, &dest),
-                format!("Missing link {rel}: {target}"),
-            );
+            let normalized = normalize(&dest);
+            match submodule_for_target(&config, root, &normalized) {
+                Some(SubmoduleTargetMatch::Ambiguous { paths }) => {
+                    let details = format!(
+                        "target is covered by multiple submodule paths: {}",
+                        paths
+                            .iter()
+                            .map(|path| path.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    c.errors.push(format!(
+                        "Inconclusive [gitmodules_invalid] document {rel} target {target}: {details}"
+                    ));
+                    c.inconclusive.push(json!({
+                        "category": "gitmodules_invalid",
+                        "repository": "unknown",
+                        "path": null,
+                        "document": rel,
+                        "target": target,
+                        "details": details
+                    }));
+                }
+                Some(SubmoduleTargetMatch::Unique {
+                    entry,
+                    relative_target,
+                }) => {
+                    let repository_path =
+                        entry.path.as_ref().map_or_else(PathBuf::new, Clone::clone);
+                    let status = if let Some((_, issue)) =
+                        config.issues.iter().find(|(path, _)| path.is_none())
+                    {
+                        incomplete(
+                            "gitmodules_invalid",
+                            format!("cannot establish complete submodule mapping: {issue}"),
+                        )
+                    } else if let Some((_, issue)) = config
+                        .issues
+                        .iter()
+                        .find(|(path, _)| path.as_ref() == Some(&repository_path))
+                    {
+                        incomplete("gitmodules_invalid", issue.clone())
+                    } else {
+                        submodule_target(root, &entry, &relative_target)
+                    };
+                    match status {
+                        TargetStatus::Present => {}
+                        TargetStatus::Missing => {
+                            c.check(false, format!("Missing link {rel}: {target}"))
+                        }
+                        TargetStatus::Inconclusive { category, details } => {
+                            c.errors.push(format!("Inconclusive [{category}] {} document {rel} target {target}: {details}", repository_path.display()));
+                            c.inconclusive.push(json!({"category":category,"repository":entry.name,"path":repository_path,"document":rel,"target":target,"details":details}));
+                        }
+                    }
+                }
+                None if config.issues.iter().any(|(path, _)| path.is_none()) => {
+                    let issue = config
+                        .issues
+                        .iter()
+                        .find(|(path, _)| path.is_none())
+                        .map(|(_, text)| text.as_str())
+                        .unwrap_or("invalid .gitmodules");
+                    let detail = format!(
+                        "Inconclusive [gitmodules_invalid] document {rel} target {target}: {issue}"
+                    );
+                    c.errors.push(detail);
+                    c.inconclusive.push(json!({"category":"gitmodules_invalid","repository":"unknown","path":null,"document":rel,"target":target,"details":issue}));
+                }
+                None => c.check(dest.exists(), format!("Missing link {rel}: {target}")),
+            }
         }
     }
     let data = read_json(root.join("tasks/backlog.json"))?;
@@ -310,17 +1041,72 @@ pub fn spec(root: &Path) -> Result<()> {
             ),
             format!("Invalid status {id}"),
         );
-        let path = task_path(root, t).with_context(|| format!("Unknown repo for {id}"))?;
-        let checked_out = repo_dir(root, owner(t)).is_some_and(|d| d.is_dir());
-        // A module that is not checked out has no task file to find. Reporting it absent
-        // would make the verdict depend on the clone, which is the thing `doc_files` was
-        // narrowed to avoid; the pins job is what proves the module is fetchable.
-        c.check(
-            path.is_file() || !checked_out,
-            format!("Task Markdown absent {id}"),
-        );
-        if path.is_file() {
-            for message in markdown_disagreements(id, &text(&path)?, t)? {
+        let repo = owner(t);
+        let path = if repo == "vynamp" {
+            Some(task_path(root, t).with_context(|| format!("Unknown repo for {id}"))?)
+        } else {
+            None
+        };
+        let repo_entry = if repo == "vynamp" {
+            None
+        } else {
+            Some(submodule_entry_for_repo(&config, repo))
+        };
+        if let Some(Err(reason)) = &repo_entry {
+            let category = if reason.contains("no .gitmodules entry") {
+                "gitlink_unavailable"
+            } else {
+                "gitmodules_invalid"
+            };
+            let submodule_path = config
+                .entries
+                .iter()
+                .find(|entry| submodule_repo(entry) == Some(repo))
+                .and_then(|entry| entry.path.as_deref());
+            let path_text =
+                submodule_path.map_or("unknown", |path| path.to_str().unwrap_or("unknown"));
+            let message = format!("Inconclusive [{category}] {path_text} task_id {id}: {reason}");
+            c.errors.push(message);
+            c.inconclusive.push(json!({"category":category,"repository":repo,"path":submodule_path,"task_id":id,"details":reason}));
+        }
+        let markdown = if let Some(Ok(entry)) = &repo_entry {
+            let target = PathBuf::from(format!("tasks/items/{id}.md"));
+            match submodule_target(root, entry, &target) {
+                TargetStatus::Present => {
+                    let checkout =
+                        root.join(entry.path.as_ref().context("Submodule path missing")?);
+                    let checkout_task = checkout.join(&target);
+                    if !checkout_task.is_file() {
+                        c.errors.push(format!("Inconclusive [checkout_partial] {} task_id {id}: versioned task Markdown is not materialized", entry.path.as_ref().map_or_else(|| "unknown".to_owned(), |path| path.display().to_string())));
+                        c.inconclusive.push(json!({"category":"checkout_partial","repository":entry.name,"path":entry.path,"task_id":id,"details":"versioned task Markdown is not materialized"}));
+                        None
+                    } else {
+                        Some(text(&checkout_task)?)
+                    }
+                }
+                TargetStatus::Missing => {
+                    c.check(false, format!("{id} task file absent"));
+                    None
+                }
+                TargetStatus::Inconclusive { category, details } => {
+                    let module_path = entry
+                        .path
+                        .as_ref()
+                        .map_or_else(|| "unknown".to_owned(), |path| path.display().to_string());
+                    c.errors.push(format!(
+                        "Inconclusive [{category}] {module_path} task_id {id}: {details}"
+                    ));
+                    c.inconclusive.push(json!({"category":category,"repository":entry.name,"path":entry.path,"task_id":id,"details":details}));
+                    None
+                }
+            }
+        } else if repo == "vynamp" {
+            fs::read_to_string(path.as_ref().context("Umbrella task path missing")?).ok()
+        } else {
+            None
+        };
+        if let Some(body) = markdown {
+            for message in markdown_disagreements(id, &body, t)? {
                 c.check(false, message);
             }
         }
@@ -465,9 +1251,16 @@ pub fn spec(root: &Path) -> Result<()> {
             );
         }
     }
-    let report = json!({"spec_version":data["spec_version"],"scope":"Validação documental em Rust; não testa player/hardware/API/WIT.","mandatory_platforms":["Windows x86_64","Linux x86_64","macOS Intel x86_64","macOS Apple Silicon arm64","Android arm64-v8a","iOS arm64"],"markdown_files":md.len(),"tasks":tasks.len(),"requirements":matrixids.len(),"epics":epics.len(),"phases":phases,"schemas_and_examples":schemas.len(),"format_catalog_entries":catalog["entries"].as_array().map(Vec::len),"openapi_paths":paths.len(),"operation_count":ops.len(),"errors":c.errors,"result":if c.errors.is_empty(){"passed"}else{"failed"}});
+    let report = json!({"spec_version":data["spec_version"],"scope":"Validação documental em Rust; não testa player/hardware/API/WIT.","mandatory_platforms":["Windows x86_64","Linux x86_64","macOS Intel x86_64","macOS Apple Silicon arm64","Android arm64-v8a","iOS arm64"],"markdown_files":md.len(),"tasks":tasks.len(),"requirements":matrixids.len(),"epics":epics.len(),"phases":phases,"schemas_and_examples":schemas.len(),"format_catalog_entries":catalog["entries"].as_array().map(Vec::len),"openapi_paths":paths.len(),"operation_count":ops.len(),"errors":c.errors,"inconclusive":c.inconclusive,"result":if c.inconclusive.is_empty(){if c.errors.is_empty(){"passed"}else{"failed"}}else{"inconclusive"}});
     write_json(root.join("VALIDATION.json"), &report)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
+    for item in report["inconclusive"].as_array().into_iter().flatten() {
+        let category = item["category"].as_str().unwrap_or("unknown");
+        let path = item["path"].as_str().unwrap_or("unknown");
+        let document = item["document"].as_str().unwrap_or("unknown");
+        let target = item["target"].as_str().unwrap_or("unknown");
+        eprintln!("Inconclusive [{category}] {path} document {document} target {target}");
+    }
     ensure!(c.errors.is_empty(), "Specification validation failed");
     Ok(())
 }
@@ -1205,7 +1998,10 @@ fn markdown_status(body: &str) -> Option<String> {
 /// What it deliberately does *not* do: rewrite a criterion, pick an owner, or decide that
 /// a missing one is acceptable. `TASK-CI-02`'s boundary says the gate names the violation
 /// and the author fixes it -- the red is the product, not an obstacle to route around.
-fn task_disagreements(backlog: &Value, read: impl Fn(&str) -> Option<String>) -> Vec<String> {
+fn task_disagreements(
+    backlog: &Value,
+    mut read: impl FnMut(&str) -> Option<String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     let Some(tasks) = backlog["tasks"].as_array() else {
         return vec!["Backlog tasks".to_owned()];
@@ -1326,6 +2122,18 @@ fn task_disagreements(backlog: &Value, read: impl Fn(&str) -> Option<String>) ->
     }
     out
 }
+/// Construct a valid synthetic task record so availability diagnostics do not turn into a
+/// misleading `task file absent` finding in the generic Markdown validator.
+fn synthetic_task_markdown(task: &Value) -> String {
+    format!(
+        "# {}\n\n| Campo | Valor |\n|---|---|\n| Módulo dono | `{}` |\n\n## Critérios de aceite\n\n| ID | Given | When | Then |\n|---|---|---|---|\n| `{}-AC-1` | g | w | {} |\n",
+        task["title"].as_str().unwrap_or("Unavailable task"),
+        task["module"].as_str().unwrap_or("vynamp"),
+        task["id"].as_str().unwrap_or("TASK-CI-00"),
+        task["acceptance"].as_str().unwrap_or("unavailable")
+    )
+}
+
 /// `cargo xtask check-tasks` (TASK-CI-02): the gate that gives `acceptance_ready: false`
 /// mechanical consequence.
 ///
@@ -1353,26 +2161,74 @@ pub fn tasks(root: &Path) -> Result<()> {
         m
     };
     let mut c = Checks::default();
-    for message in task_disagreements(&data, |id| {
-        let path = task_path(root, by.get(id)?)?;
-        // A module that is not checked out has no file to read. Treating absence there as a
-        // violation would make the verdict depend on the clone, which is the same mistake
-        // `doc_files` was narrowed to avoid; `check-docs` already reports absence only for a
-        // repository that *is* present.
-        if !path.is_file() {
-            let repo = owner(by[id]);
-            if repo != "vynamp" && repo_dir(root, repo).is_some_and(|d| !d.is_dir()) {
-                return None;
+    let config = submodule_config(root);
+    let mut task_findings = Vec::new();
+    let mut task_inconclusive = Vec::new();
+    for task in data["tasks"].as_array().into_iter().flatten() {
+        let Ok(id) = string(task, "id") else { continue };
+        let repo = owner(task);
+        if repo == "vynamp" {
+            continue;
+        }
+        let entry = match submodule_entry_for_repo(&config, repo) {
+            Ok(entry) => entry,
+            Err(reason) => {
+                let category = if reason.contains("no .gitmodules entry") {
+                    "gitlink_unavailable"
+                } else {
+                    "gitmodules_invalid"
+                };
+                let submodule_path = config
+                    .entries
+                    .iter()
+                    .find(|entry| submodule_repo(entry) == Some(repo))
+                    .and_then(|entry| entry.path.as_deref());
+                let path_text =
+                    submodule_path.map_or("unknown", |path| path.to_str().unwrap_or("unknown"));
+                task_findings.push(format!(
+                    "Inconclusive [{category}] {path_text} task_id {id}: {reason}"
+                ));
+                task_inconclusive.push(json!({"category":category,"repository":repo,"path":submodule_path,"task_id":id,"details":reason}));
+                continue;
+            }
+        };
+        let target = PathBuf::from(format!("tasks/items/{id}.md"));
+        match submodule_target(root, &entry, &target) {
+            TargetStatus::Present => {}
+            TargetStatus::Missing => task_findings.push(format!("{id} task file absent")),
+            TargetStatus::Inconclusive { category, details } => {
+                let submodule_path = entry.path.as_deref().unwrap_or(Path::new(""));
+                task_findings.push(format!(
+                    "Inconclusive [{category}] {} task_id {id}: {details}",
+                    submodule_path.display()
+                ));
+                task_inconclusive.push(json!({"category":category,"repository":entry.name,"path":submodule_path,"task_id":id,"details":details}));
             }
         }
+    }
+    for message in task_disagreements(&data, |id| {
+        let task = by.get(id)?;
+        if owner(task) != "vynamp" {
+            let markdown = task_path(root, task)
+                .and_then(|path| fs::read_to_string(path).ok())
+                .unwrap_or_else(|| synthetic_task_markdown(task));
+            return Some(markdown);
+        }
+        let path = task_path(root, task)?;
         fs::read_to_string(&path).ok()
     }) {
         c.check(false, message);
     }
-    println!(
-        "{}",
-        json!({"scope":"Backlog and TASK Markdown only; no build, no hardware","tasks":by.len(),"errors":c.errors,"result":if c.errors.is_empty(){"passed"}else{"failed"}})
-    );
+    c.errors.extend(task_findings);
+    c.inconclusive.extend(task_inconclusive);
+    let report = json!({"scope":"Backlog and TASK Markdown only; no build, no hardware","tasks":by.len(),"errors":c.errors,"inconclusive":c.inconclusive,"result":if c.inconclusive.is_empty(){if c.errors.is_empty(){"passed"}else{"failed"}}else{"inconclusive"}});
+    println!("{}", serde_json::to_string(&report)?);
+    for item in report["inconclusive"].as_array().into_iter().flatten() {
+        let category = item["category"].as_str().unwrap_or("unknown");
+        let task_id = item["task_id"].as_str().unwrap_or("unknown");
+        let path = item["path"].as_str().unwrap_or("unknown");
+        eprintln!("Inconclusive [{category}] {path} task_id {task_id}");
+    }
     ensure!(c.errors.is_empty(), "Task validation failed");
     Ok(())
 }
