@@ -336,6 +336,147 @@ impl Fixture {
 }
 
 #[test]
+fn check_docs_rejects_umbrella_worktree_as_submodule_checkout() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    fixture.add_probe_link("libs/decode/INDEX.md");
+    Fixture::git(&fixture.root, &["add", "-A"]);
+    Fixture::git(&fixture.root, &["commit", "-q", "-m", "umbrella fixture"]);
+    let sha = Fixture::git_text(&fixture.root, &["rev-parse", "HEAD"]);
+    let checkout = fixture.root.join("libs/decode");
+    fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+    Fixture::git(
+        &fixture.root,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            &sha,
+        ],
+    );
+    Fixture::git(
+        &fixture.root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sha},libs/decode"),
+        ],
+    );
+
+    assert_eq!(
+        PathBuf::from(Fixture::git_text(
+            &checkout,
+            &["rev-parse", "--show-toplevel"]
+        ))
+        .canonicalize()
+        .unwrap(),
+        checkout.canonicalize().unwrap()
+    );
+    assert_eq!(Fixture::git_text(&checkout, &["rev-parse", "HEAD"]), sha);
+    let checkout_common_dir = PathBuf::from(Fixture::git_text(
+        &checkout,
+        &["rev-parse", "--git-common-dir"],
+    ));
+    let umbrella_common_dir = PathBuf::from(Fixture::git_text(
+        &fixture.root,
+        &["rev-parse", "--git-common-dir"],
+    ));
+    assert_eq!(
+        if checkout_common_dir.is_absolute() {
+            checkout_common_dir.canonicalize().unwrap()
+        } else {
+            checkout.join(checkout_common_dir).canonicalize().unwrap()
+        },
+        if umbrella_common_dir.is_absolute() {
+            umbrella_common_dir.canonicalize().unwrap()
+        } else {
+            fixture
+                .root
+                .join(umbrella_common_dir)
+                .canonicalize()
+                .unwrap()
+        }
+    );
+
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    assert!(
+        !output.status.success(),
+        "umbrella worktree metadata was accepted as a submodule checkout"
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"], "inconclusive", "{report:#}");
+    let diagnosis = report["inconclusive"].to_string();
+    assert!(diagnosis.contains("checkout_partial"), "{report:#}");
+    assert!(diagnosis.contains("libs/decode"), "{report:#}");
+    assert!(
+        !report["errors"]
+            .to_string()
+            .contains("Missing link INDEX.md"),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn check_docs_accepts_legitimate_submodule_gitfile_metadata() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    let source = fixture._temp.path().join("real-module-source");
+    fs::create_dir_all(&source).unwrap();
+    Fixture::git(&source, &["init", "-q"]);
+    Fixture::git(&source, &["config", "user.email", "test@example.invalid"]);
+    Fixture::git(&source, &["config", "user.name", "Tooling Test"]);
+    fs::create_dir_all(source.join("docs")).unwrap();
+    fs::write(source.join("docs/present.md"), "present in module\n").unwrap();
+    Fixture::git(&source, &["add", "."]);
+    Fixture::git(&source, &["commit", "-q", "-m", "module fixture"]);
+    Fixture::git(
+        &fixture.root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "libs/decode",
+        ],
+    );
+    fixture.add_probe_link("libs/decode/docs/present.md");
+
+    assert!(fixture.root.join("libs/decode/.git").is_file());
+    assert_eq!(
+        PathBuf::from(Fixture::git_text(
+            &fixture.root.join("libs/decode"),
+            &["rev-parse", "--show-superproject-working-tree"]
+        ))
+        .canonicalize()
+        .unwrap(),
+        fixture.root.canonicalize().unwrap()
+    );
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+
+    assert!(
+        output.status.success(),
+        "stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"], "passed", "{report:#}");
+    assert!(
+        report["errors"].as_array().unwrap().is_empty(),
+        "{report:#}"
+    );
+    assert!(
+        report["inconclusive"].as_array().unwrap().is_empty(),
+        "{report:#}"
+    );
+}
+
+#[test]
 fn check_docs_public_command_reports_absent_submodule_as_inconclusive() {
     let fixture = Fixture::new();
     fixture.initialize_docs_fixture();

@@ -388,6 +388,70 @@ fn git_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+fn validate_checkout_metadata(root: &Path, checkout: &Path) -> Result<()> {
+    let metadata_path = checkout.join(".git");
+    let metadata = fs::symlink_metadata(&metadata_path).context("checkout has no Git metadata")?;
+    ensure!(
+        !metadata.file_type().is_symlink(),
+        "checkout Git metadata must not be a symlink"
+    );
+
+    let git_dir = PathBuf::from(
+        String::from_utf8(git_stdout(checkout, &["rev-parse", "--absolute-git-dir"])?)?.trim(),
+    );
+    let git_dir = git_dir
+        .canonicalize()
+        .context("cannot resolve checkout Git directory")?;
+
+    if metadata.is_dir() {
+        ensure!(
+            git_dir == metadata_path.canonicalize()?,
+            "checkout Git directory does not belong to this checkout"
+        );
+        return Ok(());
+    }
+
+    ensure!(
+        metadata.is_file(),
+        "checkout Git metadata is not a file or directory"
+    );
+    let root = root.canonicalize()?;
+    let superproject = String::from_utf8(git_stdout(
+        checkout,
+        &["rev-parse", "--show-superproject-working-tree"],
+    )?)?;
+    let superproject = Path::new(superproject.trim())
+        .canonicalize()
+        .context("checkout Git metadata has no verifiable superproject")?;
+    ensure!(
+        superproject == root,
+        "checkout Git metadata belongs to another superproject"
+    );
+
+    let common_dir = PathBuf::from(
+        String::from_utf8(git_stdout(
+            root.as_path(),
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?)?
+        .trim(),
+    );
+    let common_dir = common_dir.canonicalize().with_context(|| {
+        format!(
+            "cannot resolve superproject Git directory {}",
+            common_dir.display()
+        )
+    })?;
+    let modules_dir = common_dir
+        .join("modules")
+        .canonicalize()
+        .context("superproject has no local submodule metadata directory")?;
+    ensure!(
+        git_dir.starts_with(&modules_dir),
+        "checkout Git directory is not registered as a submodule"
+    );
+    Ok(())
+}
+
 fn parse_tree_entries(bytes: &[u8]) -> Result<Vec<TreeEntry>> {
     let mut entries = Vec::new();
     for record in bytes
@@ -574,10 +638,10 @@ fn submodule_target(root: &Path, entry: &SubmoduleEntry, target: &Path) -> Targe
         }
         Some(Ok(_)) => {}
     }
-    if !checkout.join(".git").exists() {
+    if let Err(error) = validate_checkout_metadata(root, &checkout) {
         return incomplete(
             "checkout_partial",
-            format!("checkout {} has no Git metadata", module_path.display()),
+            format!("invalid checkout metadata: {error:#}"),
         );
     }
 

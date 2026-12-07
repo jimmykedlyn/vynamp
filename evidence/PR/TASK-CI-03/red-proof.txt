@@ -212,7 +212,20 @@ GREEN: o mesmo comando, com implementação atual, exit code 0; `1 passed`. O re
 
 `cargo test -p xtask --test submodule_availability -- --nocapture` — exit code 0; `12 passed`.
 
-## Revisão — mapeamentos de submódulo aninhados ambíguos
+### `.git` file redirecionado ao worktree do umbrella
+
+Given o checkout de `libs/decode` é um worktree sintético dos metadados Git do umbrella, o gitlink aponta para o mesmo SHA `HEAD` e o Git reporta a raiz canonicalizada do checkout; When `check-docs` verifica um alvo existente nesse caminho; Then a disponibilidade do submódulo deve ser inconclusiva, não `Present` nem `Missing`.
+
+Comando RED: `cargo test -p xtask --test submodule_availability check_docs_rejects_umbrella_worktree_as_submodule_checkout -- --exact --nocapture`
+
+RED válido após corrigir a comparação de caminhos da fixture (o ensaio anterior falhou somente por separadores Windows). Exit code 101; `xtask/tests/submodule_availability.rs:378`: `umbrella worktree metadata was accepted as a submodule checkout`; `0 passed; 1 failed`. A fixture também verifica que `rev-parse --show-toplevel` canonicaliza para o caminho de checkout e que `HEAD` é igual ao SHA do gitlink.
+
+Implementação mínima: verificar explicitamente o dono dos metadados Git. `.git` diretório deve resolver ao próprio Git dir do checkout. `.git` arquivo é permitido para submódulos: exige `--show-superproject-working-tree` igual ao umbrella e Git dir canônico dentro do diretório `modules` do Git common dir desse superproject; o metadado não pode ser symlink.
+
+GREEN: `cargo test -p xtask --test submodule_availability check_docs_rejects_umbrella_worktree_as_submodule_checkout -- --exact --nocapture` passou (`1 passed, 19 filtered out`). Regressão de submódulo legítimo: `cargo test -p xtask --test submodule_availability check_docs_accepts_legitimate_submodule_gitfile_metadata -- --exact --nocapture` passou (`1 passed, 19 filtered out`); cria submódulo via `git submodule add` local e verifica o `.git` arquivo convencional.
+
+Controle dos quatro achados anteriores, confirmados no estado atual do código e cobertos pela suíte pública `xtask/tests/submodule_availability.rs`: seções `.gitmodules` alheias, parser Git para aspas/continuação, arquivo materializado alterado e caminho TASK versionado como diretório. Testes, na mesma ordem: `check_docs_ignores_non_submodule_sections_in_gitmodules`, `check_docs_parses_git_config_quoted_and_continued_submodule_values`, `check_docs_does_not_report_absent_target_for_modified_checkout_file` e `check_docs_reports_directory_at_versioned_task_path_as_inconclusive`. Os três primeiros foram achados comportamentais; o quarto já passava e foi regressão, não RED. A correção separada para Markdown versionado ilegível é coberta por `check_docs_reports_unreadable_versioned_task_markdown_as_inconclusive`.
+
 
 Teste público: `check_docs_reports_nested_submodule_mapping_as_inconclusive`. A fixture cria repositórios Git sintéticos locais: gitlink `libs/decode` e nested gitlink `vendor/nested`, com `.gitmodules` declarando `libs/decode` e `libs/decode/vendor/nested`; o link público aponta para `libs/decode/vendor/nested/docs/present.md`.
 
