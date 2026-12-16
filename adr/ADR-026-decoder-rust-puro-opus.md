@@ -1,8 +1,14 @@
-# ADR-026 — decoder Rust puro para Opus CELT
+# ADR-026 — proposta de decoder Rust puro para Opus CELT (rejeitada)
 
-- **Status:** Proposta
+- **Status:** Encerrada — proposta rejeitada pelo mantenedor em 2026-12-09; não integrada
 - **Data:** 2026-12-01
 - **Decisor:** jimmykedlyn
+
+> Registro histórico de uma proposta rejeitada. Nenhuma dependência, licença, versão ou
+> perfil descrito abaixo está autorizado. A decisão vigente proposta para a E01-13 está
+> em [ADR-027](ADR-027-opus-celt-proprio.md); a timeline está em
+> [ADR-028](ADR-028-timeline-decode-assinada.md). O corpo abaixo foi preservado para
+> documentar a alternativa considerada, não constitui decisão aceita.
 
 ## Contexto
 
