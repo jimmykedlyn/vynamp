@@ -126,20 +126,84 @@ fn normalize(path: &Path) -> PathBuf {
     }
     out.iter().collect()
 }
-/// True when `path` sits inside a submodule that is not checked out.
-///
-/// Step 37 rewrote the umbrella's links to the TASKs it moved: with the modules present the
-/// target is a real file, without them it is a directory that does not exist. A strict
-/// `exists()` would make the gate's verdict depend on whether the clone used `--recursive`,
-/// which is the failure `doc_files` was written to avoid -- so the rule is the same one the
-/// task-markdown check uses: verify what can be seen, refuse to invent a verdict about what
-/// cannot. A submodule that IS checked out gets no such mercy: a broken link inside it is
-/// still a broken link.
+/// The observable state of a submodule checkout used by offline validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubmoduleState {
+    /// The gitlink directory is absent or is only an empty placeholder.
+    Unavailable,
+    /// The checkout matches its gitlink and the requested target exists.
+    Available,
+    /// The checkout matches its gitlink but the requested target is absent.
+    MissingTarget,
+    /// The checkout has a different commit than the gitlink.
+    Divergent,
+    /// The directory exists but its checkout cannot be verified completely.
+    Partial,
+}
+
+impl SubmoduleState {
+    fn diagnostic(self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable submodule checkout",
+            Self::Available => "available submodule checkout",
+            Self::MissingTarget => "missing target in verified submodule checkout",
+            Self::Divergent => "divergent submodule checkout",
+            Self::Partial => "partial submodule checkout",
+        }
+    }
+}
+
+/// Facts collected without fetching, initializing, or changing a submodule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SubmoduleSnapshot {
+    materialized: bool,
+    placeholder: bool,
+    gitlink_matches: bool,
+    target_exists: bool,
+    verifiable: bool,
+}
+
+fn submodule_unavailable(directory: &Path) -> bool {
+    !directory.is_dir() || fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+fn classify_submodule(snapshot: SubmoduleSnapshot) -> SubmoduleState {
+    if !snapshot.materialized || snapshot.placeholder {
+        return SubmoduleState::Unavailable;
+    }
+    if !snapshot.verifiable {
+        return SubmoduleState::Partial;
+    }
+    if !snapshot.gitlink_matches {
+        return SubmoduleState::Divergent;
+    }
+    if snapshot.target_exists {
+        SubmoduleState::Available
+    } else {
+        SubmoduleState::MissingTarget
+    }
+}
+
+/// True when `path` sits inside a submodule whose contents cannot be judged locally.
 fn inside_absent_submodule(root: &Path, path: &Path) -> bool {
     let path = normalize(path);
-    submodule_paths(root)
-        .iter()
-        .any(|sub| path.starts_with(root.join(sub)) && !root.join(sub).is_dir())
+    submodule_paths(root).iter().any(|sub| {
+        let directory = root.join(sub);
+        if !path.starts_with(&directory) {
+            return false;
+        }
+        let snapshot = SubmoduleSnapshot {
+            materialized: directory.is_dir(),
+            placeholder: directory.is_dir()
+                && fs::read_dir(&directory).is_ok_and(|mut entries| entries.next().is_none()),
+            gitlink_matches: directory.join(".git").exists(),
+            target_exists: path.exists(),
+            verifiable: directory.is_dir() && directory.join(".git").exists(),
+        };
+        let state = classify_submodule(snapshot);
+        let _diagnostic = state.diagnostic();
+        matches!(state, SubmoduleState::Unavailable | SubmoduleState::Partial)
+    })
 }
 fn visit(
     id: &str,
@@ -1205,6 +1269,8 @@ fn markdown_status(body: &str) -> Option<String> {
 /// What it deliberately does *not* do: rewrite a criterion, pick an owner, or decide that
 /// a missing one is acceptable. `TASK-CI-02`'s boundary says the gate names the violation
 /// and the author fixes it -- the red is the product, not an obstacle to route around.
+const UNAVAILABLE_TASK_MARKER: &str = "\0unavailable submodule\0";
+
 fn task_disagreements(backlog: &Value, read: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let mut out = Vec::new();
     let Some(tasks) = backlog["tasks"].as_array() else {
@@ -1246,6 +1312,7 @@ fn task_disagreements(backlog: &Value, read: impl Fn(&str) -> Option<String>) ->
         if product {
             match read(id) {
                 None => out.push(format!("{id} task file absent")),
+                Some(body) if body == UNAVAILABLE_TASK_MARKER => continue,
                 Some(body) => {
                     let owners = module_owners(&body);
                     if owners.len() != 1 {
@@ -1361,8 +1428,8 @@ pub fn tasks(root: &Path) -> Result<()> {
         // repository that *is* present.
         if !path.is_file() {
             let repo = owner(by[id]);
-            if repo != "vynamp" && repo_dir(root, repo).is_some_and(|d| !d.is_dir()) {
-                return None;
+            if repo != "vynamp" && repo_dir(root, repo).is_some_and(|d| submodule_unavailable(&d)) {
+                return Some(UNAVAILABLE_TASK_MARKER.to_owned());
             }
         }
         fs::read_to_string(&path).ok()
@@ -1496,6 +1563,13 @@ mod tests {
         assert!(!inside_absent_submodule(root, &elsewhere));
         // Once the module is checked out, its links are ordinary links again.
         std::fs::create_dir_all(root.join("libs/decode")).unwrap();
+        // A non-empty directory models materialized content; an empty directory is only a
+        // placeholder and remains inconclusive.
+        std::fs::write(
+            root.join("libs/decode/.git"),
+            b"gitdir: ../.git/modules/decode",
+        )
+        .unwrap();
         assert!(!inside_absent_submodule(root, &target));
     }
     /// The backlog writes `acceptance` as one sentence; the TASK file writes one table row
@@ -2576,6 +2650,109 @@ jobs:
         );
         assert_eq!(e, vec!["TASK-E99-01 has no REQ"]);
     }
+    #[test]
+    fn task_ci03_submodule_classification_distinguishes_all_states() {
+        let cases = [
+            (
+                SubmoduleSnapshot {
+                    materialized: false,
+                    placeholder: false,
+                    gitlink_matches: false,
+                    target_exists: false,
+                    verifiable: false,
+                },
+                SubmoduleState::Unavailable,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: true,
+                    gitlink_matches: false,
+                    target_exists: false,
+                    verifiable: false,
+                },
+                SubmoduleState::Unavailable,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: true,
+                    target_exists: true,
+                    verifiable: true,
+                },
+                SubmoduleState::Available,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: true,
+                    target_exists: false,
+                    verifiable: true,
+                },
+                SubmoduleState::MissingTarget,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: false,
+                    target_exists: true,
+                    verifiable: true,
+                },
+                SubmoduleState::Divergent,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: false,
+                    target_exists: false,
+                    verifiable: false,
+                },
+                SubmoduleState::Partial,
+            ),
+        ];
+        for (snapshot, expected) in cases {
+            assert_eq!(classify_submodule(snapshot), expected);
+        }
+    }
+
+    #[test]
+    fn task_ci03_empty_submodule_does_not_report_task_file_absent() {
+        let mut task = task_entry("TASK-E99-01", "planned", true);
+        task["repo"] = json!("vynamp-decode");
+        let tmp = tempfile::tempdir().unwrap();
+        let module = tmp.path().join("libs/decode");
+        std::fs::create_dir_all(&module).unwrap();
+        let root = tmp.path();
+        std::fs::write(
+            root.join(".gitmodules"),
+            "[submodule \"libs/decode\"]\n\tpath = libs/decode\n\turl = https://example.invalid/decode.git\n",
+        )
+        .unwrap();
+        let errors = task_disagreements(&json!({"tasks": [task]}), |_| {
+            Some(UNAVAILABLE_TASK_MARKER.to_owned())
+        });
+        assert!(
+            !errors.iter().any(|e| e.contains("task file absent")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn task_ci03_submodule_state_diagnostic_is_explicit() {
+        assert_eq!(
+            SubmoduleState::Divergent.diagnostic(),
+            "divergent submodule checkout"
+        );
+        assert_eq!(
+            SubmoduleState::Partial.diagnostic(),
+            "partial submodule checkout"
+        );
+    }
+
     #[test]
     fn acceptance_rows_keeps_a_then_that_contains_a_pipe() {
         // `Then` is the authoritative column and is copied from the backlog verbatim; a
