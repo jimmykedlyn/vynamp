@@ -1,6 +1,6 @@
 # ADR-025 — Opus e demuxer Ogg compartilhado
 
-- **Status:** Aceita em 2026-11-30; emendada pelas ADRs [ADR-027](ADR-027-opus-celt-proprio.md) e [ADR-028](ADR-028-timeline-decode-assinada.md), aceitas pelo mantenedor em 2026-12-09 e pendentes de integração em `develop`
+- **Status:** Aceita em 2026-11-30; emendada pelas ADRs [ADR-027](ADR-027-opus-celt-proprio.md) e [ADR-028](ADR-028-timeline-decode-assinada.md), aceitas pelo mantenedor em 2026-12-09 e integrada em `develop`
 - **Data:** 2026-11-30
 - **Decisor:** jimmykedlyn
 
@@ -17,7 +17,7 @@ módulo: `CodecId`, `Track`, `Packet`, `Demuxer` e `CodecDescriptor`. Os critér
 aceite e a política de timeline, trim e ganho continuam com as TASKs donas; esta ADR
 registra somente a decisão estrutural necessária para compartilhar Ogg e registrar Opus.
 
-> **Emenda aceita em 2026-12-09; integração pendente:** [ADR-027](ADR-027-opus-celt-proprio.md)
+> **Emenda aceita em 2026-12-09; integração já ocorrida:** [ADR-027](ADR-027-opus-celt-proprio.md)
 > e [ADR-028](ADR-028-timeline-decode-assinada.md) atualizam a decisão para que a mesma TASK
 > E01-13 estenda o demuxer Ogg compartilhado e implemente CELT próprio, sem biblioteca
 > externa, usando coordenadas assinadas para timestamps absolutos e durações não assinadas
