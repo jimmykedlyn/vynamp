@@ -147,6 +147,15 @@ enum Repo {
         #[arg(long)]
         task: String,
     },
+    #[command(name = "archive-worktree")]
+    ArchiveWorktree {
+        #[arg(long, value_enum)]
+        agent: Owner,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        archive: PathBuf,
+    },
     Protect {
         #[arg(long)]
         repo: String,
@@ -232,6 +241,11 @@ fn execute() -> Result<()> {
                 kind,
             } => repo::worktree(&root, agent.as_str(), &task, &slug, kind.as_str()),
             Repo::RemoveWorktree { agent, task } => repo::remove(&root, agent.as_str(), &task),
+            Repo::ArchiveWorktree {
+                agent,
+                task,
+                archive,
+            } => repo::archive(&root, agent.as_str(), &task, &archive),
             Repo::Protect { repo, reviews } => repo::policy(&root, &repo, reviews),
             Repo::Audit { repo, out } => repo::audit(&root, &repo, out.as_deref()),
         },

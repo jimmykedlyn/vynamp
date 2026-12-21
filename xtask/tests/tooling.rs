@@ -95,6 +95,18 @@ impl Fixture {
     fn remove(&self, task: &str, agent: &str) -> Output {
         self.run(&["repo", "remove-worktree", "--task", task, "--agent", agent])
     }
+    fn archive(&self, task: &str, agent: &str, archive: &Path) -> Output {
+        self.run(&[
+            "repo",
+            "archive-worktree",
+            "--task",
+            task,
+            "--agent",
+            agent,
+            "--archive",
+            archive.to_str().unwrap(),
+        ])
+    }
 }
 fn ok(o: Output) {
     assert!(
@@ -245,6 +257,32 @@ fn dirty_worktree_is_preserved() {
         );
     }
 }
+#[test]
+fn archive_dirty_worktree_requires_complete_archive_and_releases_claim() {
+    let f = Fixture::new();
+    f.init();
+    ok(f.work("TASK-E01-03", "claude", "state", "feature"));
+    let p = f.path("claude", "TASK-E01-03", "state");
+    fs::write(p.join("precious"), "keep").unwrap();
+    let archive = f.root.join("archive");
+    fs::create_dir(&archive).unwrap();
+    for (name, value) in [
+        ("HEAD.txt", "head"),
+        ("status.txt", "status"),
+        ("origin-develop.txt", "base"),
+    ] {
+        fs::write(archive.join(name), value).unwrap();
+    }
+    ok(f.archive("TASK-E01-03", "claude", &archive));
+    assert!(!p.exists());
+    assert!(!f.claim("TASK-E01-03").exists());
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(archive.join("archive-manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest["task"], "TASK-E01-03");
+    assert_eq!(manifest["head"].as_str().unwrap().len(), 40);
+}
+
 #[test]
 fn unmerged_worktree_is_preserved() {
     let f = Fixture::new();
