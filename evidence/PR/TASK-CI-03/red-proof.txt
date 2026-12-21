@@ -1,0 +1,8 @@
+RED: TASK-CI-03-AC-1 through TASK-CI-03-AC-8
+Compilation failed as expected - types and functions not yet implemented:
+- SubmoduleSnapshot type not found
+- SubmoduleState enum not found  
+- classify_submodule function not found
+- diagnostic() method not found
+
+This is the expected RED phase - the test correctly fails because the implementation doesn't exist yet.

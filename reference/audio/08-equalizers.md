@@ -2,7 +2,7 @@
 
 Versão: 0.7.4 · Data: 2026-11-05 · Estado: especificação proposta; **nenhum equalizador está implementado no player nativo**. No MVP web de referência (`vynamp-mvp-reference@0d9860b`, rev.38, fora deste repositório) o EQ e o PEQ existem e o código foi conferido para este documento — o que foi verificado e o que não foi está na §14.
 
-Subcapítulo obrigatório do [DSP](03-dsp.md). Consolida o que já estava em [03-dsp](03-dsp.md) (v0.7.0), no [contrato do sinal](07-dsp-signal-contract.md) e nas tarefas [TASK-E04-01](../../tasks/items/TASK-E04-01.md), [TASK-E04-04](../../tasks/items/TASK-E04-04.md), [TASK-E02-07](../../tasks/items/TASK-E02-07.md) e [TASK-E12-10](../../tasks/items/TASK-E12-10.md). Decisões e divergências estão em [decisões DSP](../../product/05-decisoes.md#decisões-dsp-e-equalizadores-2026-10-25).
+Subcapítulo obrigatório do [DSP](03-dsp.md). Consolida o que já estava em [03-dsp](03-dsp.md) (v0.7.0), no [contrato do sinal](07-dsp-signal-contract.md) e nas tarefas [TASK-E04-01](../../libs/engine/tasks/items/TASK-E04-01.md), [TASK-E04-04](../../libs/engine/tasks/items/TASK-E04-04.md), [TASK-E02-07](../../apps/player/tasks/items/TASK-E02-07.md) e [TASK-E12-10](../../libs/engine/tasks/items/TASK-E12-10.md). Decisões e divergências estão em [decisões DSP](../../product/05-decisoes.md#decisões-dsp-e-equalizadores-2026-10-25).
 
 Legenda de estado usada em todo o texto: **implementado** (há código revisado; hoje nada de DSP), **planejado** (tem TASK no backlog), **proposto** (definido aqui, sem TASK ou ainda sem aprovação) e **dependente de investigação** (precisa de benchmark, spike ou decisão).
 
@@ -195,7 +195,7 @@ Contrato do protótipo, hoje cumprido pela [referência do MVP](../../design/07-
 
 ### Status da revisão 15 (2026-10-28)
 
-Todos os itens abaixo são **evidência relatada da referência externa rev. 14/15, não verificada neste repositório** (protótipo Codex rev.14/15, histórico; fonte atual: vynamp-mvp-reference@0d9860b901510021bcca4c31a25014373ea7c452 rev.38; o código `interactive/*` e os `*-validation.json` do protótipo não estão aqui; a validação relatada foi em Chrome/Windows com fixtures controladas). Separação: **especificado** · **implementado no protótipo (relatado)** · **validado no protótipo (relatado)** · **nativo (hoje: nada)**.
+Todos os itens abaixo são **evidência relatada da referência externa rev. 14/15, não verificada neste repositório** (protótipo rev.14/15, histórico; fonte atual: vynamp-mvp-reference@0d9860b901510021bcca4c31a25014373ea7c452 rev.38; o código `interactive/*` e os `*-validation.json` do protótipo não estão aqui; a validação relatada foi em Chrome/Windows com fixtures controladas). Separação: **especificado** · **implementado no protótipo (relatado)** · **validado no protótipo (relatado)** · **nativo (hoje: nada)**.
 
 O que já foi conferido **neste repositório** sobre o pin: os cinco modos existem; 20 e 64 têm centros logarítmicos `20*1000**(i/(n−1))`; as bandas são `input[type=range]` reais com `step=.5`; Shift+seta aplica ±2 dB com clamp em ±15 dB; duplo clique zera; e o rótulo `[DEMO — sem processamento de áudio neste modo]` está no código (`mvp/advanced-eq.js`, `mvp/dsp-workspace.js`). O percurso de áudio real do EQ principal também está no código: o status declara `[REAL] … uma instância Web Audio` quando o nó está habilitado, a cadeia global ligada e o nó na rota viva (`mvp/eq-registry.js`). **O que continua relatado** é a *medição*: latência, CPU, qualidade e as validações com fixtures não foram executadas aqui.
 

@@ -1,4 +1,5 @@
 mod agents;
+mod authoring;
 mod branding;
 mod catalog;
 mod ci;
@@ -6,7 +7,9 @@ mod github;
 mod package;
 mod release;
 mod repo;
+mod secrets;
 mod signing;
+mod tasks_github;
 mod util;
 mod validate;
 use anyhow::{Context, Result};
@@ -73,6 +76,23 @@ enum Action {
     CheckDocs,
     #[command(name = "check-delivery")]
     CheckDelivery,
+    #[command(name = "check-tasks")]
+    CheckTasks,
+    /// Migra o andamento das TASKs para GitHub Issues + Project (ADR-023).
+    #[command(name = "migrate-tasks")]
+    MigrateTasks {
+        /// Cria de fato no GitHub (padrão: só grava o plano).
+        #[arg(long)]
+        apply: bool,
+        /// CSV exportado do Notion com colunas TASK e Onda.
+        #[arg(long)]
+        waves: Option<PathBuf>,
+        /// Onde gravar o plano (padrão: target/migracao-tasks-plano.json).
+        #[arg(long)]
+        plan: Option<PathBuf>,
+    },
+    #[command(name = "check-authoring")]
+    CheckAuthoring,
     #[command(name = "guard-branch")]
     GuardBranch,
     #[command(name = "github-import")]
@@ -84,6 +104,8 @@ enum Action {
     },
     #[command(name = "quality-gate")]
     QualityGate,
+    #[command(name = "check-secrets")]
+    CheckSecrets,
     #[command(name = "tag-version")]
     TagVersion,
     Repo {
@@ -124,6 +146,15 @@ enum Repo {
         agent: Owner,
         #[arg(long)]
         task: String,
+    },
+    #[command(name = "archive-worktree")]
+    ArchiveWorktree {
+        #[arg(long, value_enum)]
+        agent: Owner,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        archive: PathBuf,
     },
     Protect {
         #[arg(long)]
@@ -191,9 +222,15 @@ fn execute() -> Result<()> {
         Action::Install { agent } => agents::install(&root, agent.as_str()),
         Action::CheckDocs => validate::spec(&root),
         Action::CheckDelivery => validate::delivery(&root),
+        Action::CheckTasks => validate::tasks(&root),
+        Action::MigrateTasks { apply, waves, plan } => {
+            tasks_github::run(&root, apply, waves.as_deref(), plan.as_deref())
+        }
+        Action::CheckAuthoring => authoring::check(&root),
         Action::GuardBranch => repo::guard(&root),
         Action::GithubImport { destination, push } => github::import(&root, &destination, push),
         Action::QualityGate => ci::quality(&root),
+        Action::CheckSecrets => secrets::check(&root),
         Action::TagVersion => release::tag_version(),
         Action::Repo { command } => match command {
             Repo::Init => repo::init(&root),
@@ -204,6 +241,11 @@ fn execute() -> Result<()> {
                 kind,
             } => repo::worktree(&root, agent.as_str(), &task, &slug, kind.as_str()),
             Repo::RemoveWorktree { agent, task } => repo::remove(&root, agent.as_str(), &task),
+            Repo::ArchiveWorktree {
+                agent,
+                task,
+                archive,
+            } => repo::archive(&root, agent.as_str(), &task, &archive),
             Repo::Protect { repo, reviews } => repo::policy(&root, &repo, reviews),
             Repo::Audit { repo, out } => repo::audit(&root, &repo, out.as_deref()),
         },

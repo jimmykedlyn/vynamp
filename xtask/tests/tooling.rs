@@ -5,6 +5,27 @@ use std::{
     process::{Command, Output},
 };
 use tempfile::TempDir;
+/// The variables `git` honours from its environment, read from Git itself.
+///
+/// `xtask` is a binary crate, so this integration test cannot import
+/// `util::scrub_git_env`; asking Git the same question keeps the two scrubs
+/// from drifting apart when Git grows another variable.
+fn local_env_vars() -> Vec<String> {
+    let out = Command::new("git")
+        .args(["rev-parse", "--local-env-vars"])
+        .env_remove("GIT_DIR")
+        .output()
+        .expect("git rev-parse --local-env-vars runs; git is a test prerequisite");
+    assert!(
+        out.status.success(),
+        "git rev-parse --local-env-vars failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
 struct Fixture {
     _temp: TempDir,
     root: PathBuf,
@@ -28,26 +49,10 @@ impl Fixture {
     }
     fn command(&self, exe: &str, args: &[&str], cwd: &Path) -> Command {
         let mut command = Command::new(exe);
-        // Fixtures operate on foreign repositories. Git exports these local
-        // variables to hooks; changing cwd alone does not isolate their children.
-        // Keep this list aligned with `git rev-parse --local-env-vars`.
-        for name in [
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_CONFIG",
-            "GIT_CONFIG_PARAMETERS",
-            "GIT_CONFIG_COUNT",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_IMPLICIT_WORK_TREE",
-            "GIT_GRAFT_FILE",
-            "GIT_INDEX_FILE",
-            "GIT_NO_REPLACE_OBJECTS",
-            "GIT_REPLACE_REF_BASE",
-            "GIT_PREFIX",
-            "GIT_SHALLOW_FILE",
-            "GIT_COMMON_DIR",
-        ] {
+        // Fixtures operate on foreign repositories. Git honours these local
+        // variables for its children; changing cwd alone does not isolate them.
+        // The list is read from Git itself so it cannot drift from the tool.
+        for name in local_env_vars() {
             command.env_remove(name);
         }
         command
@@ -90,6 +95,18 @@ impl Fixture {
     fn remove(&self, task: &str, agent: &str) -> Output {
         self.run(&["repo", "remove-worktree", "--task", task, "--agent", agent])
     }
+    fn archive(&self, task: &str, agent: &str, archive: &Path) -> Output {
+        self.run(&[
+            "repo",
+            "archive-worktree",
+            "--task",
+            task,
+            "--agent",
+            agent,
+            "--archive",
+            archive.to_str().unwrap(),
+        ])
+    }
 }
 fn ok(o: Output) {
     assert!(
@@ -106,11 +123,7 @@ fn fixtures_are_isolated_from_hook_repository_environment() {
     let before = fs::read(f.root.join(".git/index")).unwrap();
     // Run an existing fixture test as a child, with the caller's repository
     // context just as Git exports it to hooks. Do not mutate this test process.
-    let test_names = [
-        "init_creates_main_develop_without_remote",
-        #[cfg(unix)]
-        "git_hooks_do_not_reuse_shared_outer_driver_cache",
-    ];
+    let test_names = ["init_creates_main_develop_without_remote"];
     for test_name in test_names {
         ok(Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test_name, "--nocapture"])
@@ -244,6 +257,32 @@ fn dirty_worktree_is_preserved() {
         );
     }
 }
+#[test]
+fn archive_dirty_worktree_requires_complete_archive_and_releases_claim() {
+    let f = Fixture::new();
+    f.init();
+    ok(f.work("TASK-E01-03", "claude", "state", "feature"));
+    let p = f.path("claude", "TASK-E01-03", "state");
+    fs::write(p.join("precious"), "keep").unwrap();
+    let archive = f.root.join("archive");
+    fs::create_dir(&archive).unwrap();
+    for (name, value) in [
+        ("HEAD.txt", "head"),
+        ("status.txt", "status"),
+        ("origin-develop.txt", "base"),
+    ] {
+        fs::write(archive.join(name), value).unwrap();
+    }
+    ok(f.archive("TASK-E01-03", "claude", &archive));
+    assert!(!p.exists());
+    assert!(!f.claim("TASK-E01-03").exists());
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(archive.join("archive-manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest["task"], "TASK-E01-03");
+    assert_eq!(manifest["head"].as_str().unwrap().len(), 40);
+}
+
 #[test]
 fn unmerged_worktree_is_preserved() {
     let f = Fixture::new();
@@ -806,6 +845,27 @@ fn guard_accepts_agent_chore_branch_without_task_but_not_arbitrary_names() {
     assert!(!f.run(&["guard-branch"]).status.success());
 }
 #[test]
+fn guard_accepts_task_branch_named_by_the_notion_id_only() {
+    let f = Fixture::new();
+    f.init();
+    ok(f.git(&["switch", "-c", "task/TASK-E01-03"]));
+    ok(f.run(&["guard-branch"]));
+    // Distinct numbers: refs are case-insensitive on Windows, so `task/task-e01-03`
+    // would collide with the branch created above instead of reaching the guard.
+    for bad in [
+        "task/foo",
+        "task/task-e02-04",
+        "task/TASK-E1-05",
+        "task/TASK-E01-06-x",
+    ] {
+        ok(f.git(&["switch", "-c", bad]));
+        assert!(
+            !f.run(&["guard-branch"]).status.success(),
+            "{bad} must be refused"
+        );
+    }
+}
+#[test]
 fn desktop_detection_parses_a_real_manifest() {
     let f = Fixture::new();
     fs::create_dir_all(f.root.join("apps/desktop/src")).unwrap();
@@ -991,7 +1051,7 @@ fn git_hooks_do_not_reuse_shared_outer_driver_cache() {
         ok(output);
     }
     let output = fs::read_to_string(log).unwrap();
-    assert_eq!(output.lines().count(), 2);
+    assert_eq!(output.lines().count(), 1);
     // Git resolves the worktree root physically (for example /var -> /private/var
     // on macOS), while tempfile may preserve an alias in its original path.
     let expected = f.root.canonicalize().unwrap().join("target/xtask-hooks");

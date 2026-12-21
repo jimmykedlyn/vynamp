@@ -1,6 +1,6 @@
 # Changelog / Histórico
 
-Versão: 0.9.1 · Data: 2026-11-07 · Estado: especificação proposta, implementação não iniciada.
+Versão: 0.10.0 · Data: 2026-11-13 · Estado: especificação proposta, implementação não iniciada.
 
 Each entry appears in English and Portuguese. The two texts say the same thing;
 where they appear to differ, the Portuguese text of that entry is the original
@@ -41,13 +41,13 @@ implementação/teste de áudio no produto.
 
 ## 0.3.0 — 2026-10-14
 
-**EN** — Root project prepared for Codex/Claude with Superpowers mandatory;
+**EN** — Root project prepared for the agent pair with Superpowers mandatory;
 worktree/claim/handoff/Gitflow/private GitHub; CI/release/hardware workflows,
 tooling tests and installer/signing recipes. 146 tasks/15 epics. No plugin was
 installed, no private repository was accessed or pushed, and no application or
 installer was compiled in this preparation.
 
-**PT** — Projeto raiz preparado para Codex/Claude com Superpowers obrigatório;
+**PT** — Projeto raiz preparado para o par de agentes com Superpowers obrigatório;
 worktree/claim/handoff/Gitflow/GitHub privado; workflows CI/release/hardware,
 tooling tests e recipes de installer/assinatura. 146 tarefas/15 épicos. Nenhum
 plugin foi instalado, repositório privado acessado/pushado, aplicativo ou
@@ -112,8 +112,8 @@ export nativo ou publicação remota.
 **EN** — Consolidates Windows corrections for verbatim/UNC paths, checks running
 in a cache distinct from the executable, and cache aliases. Import avoids
 colliding with an existing remote bootstrap branch. New `prepare-agents`
-preserves the import branch/PR, creates Codex with a claim and Claude detached
-with its own index; it does not depend on a `develop` branch that does not exist
+preserves the import branch/PR, creates one agent with a claim and the other
+detached with its own index; it does not depend on a `develop` branch that does not exist
 yet. ZIP in a single `vynamp-media-player` root with package/repo, PowerShell
 wrappers, automatic prompts and local caches/tmp/logs. Keeps 176 TASK/REQ and 68
 planned catalogue entries, app/release/export flags false, and native evidence
@@ -122,29 +122,28 @@ still required.
 **PT** — Consolida correções Windows de caminhos verbatim/UNC, checks em cache
 distinto do executable e aliases de cache. Import evita colidir com branch de
 bootstrap remota existente. Novo prepare-agents preserva import branch/PR, cria
-Codex com claim e Claude detached/índice próprio; não depende de develop local
-ausente. ZIP em raiz única vynamp-media-player com pacote/repo, wrappers
+um agente com claim e o outro detached/índice próprio; não depende de develop
+local ausente. ZIP em raiz única vynamp-media-player com pacote/repo, wrappers
 PowerShell, prompts automáticos e caches/tmp/logs locais. Mantém 176 TASK/REQ e
 68 entradas planejadas, flags de app/release/exports false e evidências nativas
 ainda exigidas.
 
 ## Unreleased — 2026-10-23 / Não lançado — 2026-10-23
 
-**EN** — Workflow migrated to a single agent: Codex was removed from the tooling
-(`doctor`/`install` for Claude only, no `prepare-agents`, no
-`.worktrees/codex`), from the bootstrap, from the Superpowers lock and from the
-live docs. Claude Code is the only author and reviewer (Opus orchestrates, Sonnet
-implements and reviews, Haiku runs checks); merge and release stay with the
-maintainer. ADR-007 received a partial-supersession note. Historical evidence and
-plans that mention Codex were preserved.
+**EN** — Workflow migrated to a single agent: the second agent was removed from
+the tooling (`doctor`/`install` for Claude only, no `prepare-agents`), from the
+bootstrap, from the Superpowers lock and from the live docs. Claude Code is the
+only author and reviewer (Opus orchestrates, Sonnet implements and reviews, Haiku
+runs checks); merge and release stay with the maintainer. ADR-007 received a
+partial-supersession note. Historical evidence and plans that mention it were
+preserved.
 
-**PT** — Fluxo migrado para agente único: o Codex foi removido do tooling
-(`doctor`/`install` só para Claude, sem `prepare-agents` nem worktrees
-`.worktrees/codex`), do bootstrap, do lock do Superpowers e dos docs vivos.
-Claude Code é o único autor e revisor (Opus orquestra, Sonnet implementa e
-revisa, Haiku executa checks); merge e release permanecem com o mantenedor.
-ADR-007 recebeu nota de superação parcial. Evidências e planos históricos que
-citam o Codex foram preservados.
+**PT** — Fluxo migrado para agente único: o segundo agente foi removido do
+tooling (`doctor`/`install` só para Claude, sem `prepare-agents`), do bootstrap,
+do lock do Superpowers e dos docs vivos. Claude Code é o único autor e revisor
+(Opus orquestra, Sonnet implementa e revisa, Haiku executa checks); merge e
+release permanecem com o mantenedor. ADR-007 recebeu nota de superação parcial.
+Evidências e planos históricos que o citam foram preservados.
 
 ## Unreleased — 2026-10-25 / Não lançado — 2026-10-25
 
@@ -206,7 +205,7 @@ Markdown; nenhum código, schema, backlog ou pipeline alterado.
 LYR-01..15 and LYR-AC-01..12, layout in
 [design/02-layouts.md](design/02-layouts.md), decisions D-LYR-01..09 in
 [product/05-decisions.md](product/05-decisoes.md) and the task criteria in
-[TASK-E03-09](tasks/items/TASK-E03-09.md). The prototype reference is external:
+[TASK-E03-09](apps/player/tasks/items/TASK-E03-09.md). The prototype reference is external:
 reported evidence of the external reference rev. 14, not verified in this
 repository; nothing native implemented. Markdown only; no code, schema, backlog
 or pipeline changed (TASK-E03-09 was updated in text only: deliverable,
@@ -217,7 +216,7 @@ dependencies and criteria).
 LYR-01..15 e LYR-AC-01..12, layout em
 [design/02-layouts.md](design/02-layouts.md), decisões D-LYR-01..09 em
 [product/05-decisions.md](product/05-decisoes.md) e critérios da tarefa em
-[TASK-E03-09](tasks/items/TASK-E03-09.md). A referência do protótipo é externa:
+[TASK-E03-09](apps/player/tasks/items/TASK-E03-09.md). A referência do protótipo é externa:
 evidência relatada da referência externa rev. 14, não verificada neste
 repositório; nada nativo implementado. Só Markdown; nenhum código, schema,
 backlog ou pipeline alterado (TASK-E03-09 foi atualizada apenas em texto:
@@ -261,7 +260,7 @@ E02-12..16 and the UI tasks pending outside E02 (E06-01, 03, 06, 07, 08, 10,
 E10-06, E13-05, E13-09, E17-09 and E17-10) point at the pin; TASK-E02-11 remains
 as history of rev.37. The TASK-E02-16 harness runs locally only; the CI Gate
 marks it as not executed. iOS is no longer a target in TASK-E02-15 (outside
-1.0). Citations of `interactive/` (Codex prototype rev.14/15) marked as
+1.0). Citations of `interactive/` (prototype rev.14/15) marked as
 historical.
 
 **PT** — As specs passam a citar o MVP web rev.38 por URL, SHA fixo e caminho:
@@ -276,7 +275,7 @@ TASK-E02-01..10, E02-12..16 e as TASKs de UI pendentes fora de E02 (E06-01, 03,
 06, 07, 08, 10, E10-06, E13-05, E13-09, E17-09 e E17-10) apontam para o pin;
 TASK-E02-11 permanece como histórico da rev.37. O harness de TASK-E02-16 roda só
 localmente; o CI Gate o marca como não executado. iOS deixa de constar como alvo
-em TASK-E02-15 (fora da 1.0). Citações de `interactive/` (protótipo Codex
+em TASK-E02-15 (fora da 1.0). Citações de `interactive/` (protótipo
 rev.14/15) marcadas como históricas.
 
 ## Unreleased — 2026-11-03 (own audio stack) / Não lançado — 2026-11-03 (pilha de áudio própria)
@@ -396,7 +395,7 @@ implementada ou executada.
 ## Unreleased — 2026-11-05 (GitHub Actions, public repositories and governance) / Não lançado — 2026-11-05 (GitHub Actions, repositórios públicos e governança)
 
 **EN** — CI moved back to GitHub Actions ([ADR-014](adr/ADR-014-publico-dsp-interno.md),
-which supersedes [ADR-010](_arquivo/repo/docs/architecture/adr/ADR-010-woodpecker-only-ci.md)):
+which supersedes ADR-010):
 `ci.yml`, `release.yml` and `quality.yml` under `.github/workflows/`, actions
 pinned by full commit SHA, the `gate` job published as `CI Gate`, and the
 Woodpecker server, its Cloudflare tunnel and `infra/ci/` removed from the
@@ -420,7 +419,7 @@ player code.
 
 **PT** — CI voltou para GitHub Actions
 ([ADR-014](adr/ADR-014-publico-dsp-interno.md),
-que substitui a [ADR-010](_arquivo/repo/docs/architecture/adr/ADR-010-woodpecker-only-ci.md)):
+que substitui a ADR-010):
 `ci.yml`, `release.yml` e `quality.yml` em `.github/workflows/`, actions fixadas
 por SHA completo de commit, job `gate` publicado como `CI Gate`, e o servidor
 Woodpecker, seu túnel Cloudflare e `infra/ci/` removidos do repositório. O
@@ -448,13 +447,559 @@ Decisão do mantenedor: os dois arquivos de skin da raiz do projeto (`SKIN-REQUI
 
 ## Não lançado — 2026-11-06 (remoção de planos substituídos)
 
-Dez arquivos de `docs/superpowers/` saem do repositório: `plans/2026-10-14-completeness-audit.md`, `specs/2026-10-14-completeness-audit-design.md`, `plans/2026-10-14-project-tooling.md`, `plans/2026-10-14-rust-tooling.md`, `specs/2026-10-14-rust-tooling-design.md`, `plans/2026-10-14-vynamp-branding.md`, `plans/2026-10-15-windows-restart.md`, `plans/2026-10-18-e15-04-woodpecker.md`, `plans/2026-10-19-e15-04-woodpecker-only-ci.md` e `specs/2026-10-18-e15-04-woodpecker-cloudflare-design.md`. Critério aplicado, e não "arquivo sem uso" em geral: plano ou desenho cuja decisão **já vive** num documento normativo posterior — [ADR-008](adr/ADR-008-marca.md) para a marca, [ADR-009](adr/ADR-009-baseline.md) para o tooling Rust, [ADR-014](adr/ADR-014-publico-dsp-interno.md) para o CI, [08-completeness-audit](_arquivo/repo/docs/product/08-completeness-audit.md) para a auditoria e [09-windows-restart](engineering/08-reinicio-windows.md) para o reinício — e cujo conteúdo nenhum INDEX, backlog ou ROADMAP cita como autoridade. Os seis planos restantes ficam: cada um é citado pela TASK ou pela evidência do PR que o executou ([TASK-E15-01](tasks/items/TASK-E15-01.md), E15-02, E15-03, E11-01, e as evidências dos PRs de shell e Restore). O conteúdo integral continua no histórico Git. `docs/INDEX.md` perde as dez entradas; `check-docs` foi de 356 para 346 arquivos Markdown, com 191 requisitos, 191 tarefas e 19 épicos inalterados. Somente documentação.
+Dez arquivos de `docs/superpowers/` saem do repositório: `plans/2026-10-14-completeness-audit.md`, `specs/2026-10-14-completeness-audit-design.md`, `plans/2026-10-14-project-tooling.md`, `plans/2026-10-14-rust-tooling.md`, `specs/2026-10-14-rust-tooling-design.md`, `plans/2026-10-14-vynamp-branding.md`, `plans/2026-10-15-windows-restart.md`, `plans/2026-10-18-e15-04-woodpecker.md`, `plans/2026-10-19-e15-04-woodpecker-only-ci.md` e `specs/2026-10-18-e15-04-woodpecker-cloudflare-design.md`. Critério aplicado, e não "arquivo sem uso" em geral: plano ou desenho cuja decisão **já vive** num documento normativo posterior — [ADR-008](adr/ADR-008-marca.md) para a marca, [ADR-009](adr/ADR-009-baseline.md) para o tooling Rust, [ADR-014](adr/ADR-014-publico-dsp-interno.md) para o CI, [08-completeness-audit](engineering/08-reinicio-windows.md) para a auditoria e [09-windows-restart](engineering/08-reinicio-windows.md) para o reinício — e cujo conteúdo nenhum INDEX, backlog ou ROADMAP cita como autoridade. Os seis planos restantes ficam: cada um é citado pela TASK ou pela evidência do PR que o executou ([TASK-E15-01](tasks/items/TASK-E15-01.md), E15-02, E15-03, E11-01, e as evidências dos PRs de shell e Restore). O conteúdo integral continua no histórico Git. `docs/INDEX.md` perde as dez entradas; `check-docs` foi de 356 para 346 arquivos Markdown, com 191 requisitos, 191 tarefas e 19 épicos inalterados. Somente documentação.
 
 ## Não lançado — 2026-11-05 (o vitrola é módulo DSP interno, não biblioteca)
 
-**EN** — The `vitrola` design (approved 2026-10-23) is no longer a library in its own repository: vinyl and tube are **DSP modules inside the app**, by the maintainer's decision, recorded in [ADR-014](adr/ADR-014-publico-dsp-interno.md). The approved design was preserved **by incorporation**, not by reimplementation: its nine sections are now §8.1–8.9 of [10-vitrola](reference/audio/10-vitrola.md), which became the single source — previously that document integrated an external design by reference and deferred to it. A literal copy of the original text is kept at `docs/evidence/PR/task-e19-03/vitrola-design.md`, because it is the only surviving copy once the repository is archived. The external repository is archived, reverts with `gh repo unarchive`, and is **not** opened to the public. Citations updated in the ADR-011 inventory row, the glossary, the DSP and signal-contract docs, the DSP catalog, the MVP reference, feature parity, privacy/licensing and the roadmap. Integration remains [TASK-E19-07](tasks/items/TASK-E19-07.md), after TASK-E04-03. Documentation only: no player code, 191 requirements, 191 tasks, 19 epics.
+**EN** — The `vitrola` design (approved 2026-10-23) is no longer a library in its own repository: vinyl and tube are **DSP modules inside the app**, by the maintainer's decision, recorded in [ADR-014](adr/ADR-014-publico-dsp-interno.md). The approved design was preserved **by incorporation**, not by reimplementation: its nine sections are now §8.1–8.9 of [10-vitrola](reference/audio/10-vitrola.md), which became the single source — previously that document integrated an external design by reference and deferred to it. A literal copy of the original text is kept at `docs/evidence/PR/task-e19-03/vitrola-design.md`, because it is the only surviving copy once the repository is archived. The external repository is archived, reverts with `gh repo unarchive`, and is **not** opened to the public. Citations updated in the ADR-011 inventory row, the glossary, the DSP and signal-contract docs, the DSP catalog, the MVP reference, feature parity, privacy/licensing and the roadmap. Integration remains [TASK-E19-07](libs/engine/tasks/items/TASK-E19-07.md), after TASK-E04-03. Documentation only: no player code, 191 requirements, 191 tasks, 19 epics.
 
-**PT** — O design do `vitrola` (aprovado em 2026-10-23) deixou de ser biblioteca em repositório próprio: vinil e válvula são **módulos DSP dentro do app**, por decisão do mantenedor registrada na [ADR-014](adr/ADR-014-publico-dsp-interno.md). O design aprovado foi preservado por **incorporação**, não por reimplementação: suas nove seções são agora §8.1–8.9 de [10-vitrola](reference/audio/10-vitrola.md), que passou a ser fonte única — antes esse documento integrava um design externo por referência e se subordinava a ele. Uma cópia literal do texto original fica em `docs/evidence/PR/task-e19-03/vitrola-design.md`, porque é a única cópia sobrevivente depois que o repositório for arquivado. O repositório externo é arquivado, reversível por `gh repo unarchive`, e **não** é aberto ao público. Citações atualizadas na linha de inventário da ADR-011, no glossário, nos docs de DSP e do contrato de sinal, no catálogo DSP, na referência do MVP, na paridade de recursos, em privacidade/licenças e no roadmap. A integração continua na [TASK-E19-07](tasks/items/TASK-E19-07.md), depois da TASK-E04-03. Somente documentação: nenhum código de player, 191 requisitos, 191 tarefas, 19 épicos.
+**PT** — O design do `vitrola` (aprovado em 2026-10-23) deixou de ser biblioteca em repositório próprio: vinil e válvula são **módulos DSP dentro do app**, por decisão do mantenedor registrada na [ADR-014](adr/ADR-014-publico-dsp-interno.md). O design aprovado foi preservado por **incorporação**, não por reimplementação: suas nove seções são agora §8.1–8.9 de [10-vitrola](reference/audio/10-vitrola.md), que passou a ser fonte única — antes esse documento integrava um design externo por referência e se subordinava a ele. Uma cópia literal do texto original fica em `docs/evidence/PR/task-e19-03/vitrola-design.md`, porque é a única cópia sobrevivente depois que o repositório for arquivado. O repositório externo é arquivado, reversível por `gh repo unarchive`, e **não** é aberto ao público. Citações atualizadas na linha de inventário da ADR-011, no glossário, nos docs de DSP e do contrato de sinal, no catálogo DSP, na referência do MVP, na paridade de recursos, em privacidade/licenças e no roadmap. A integração continua na [TASK-E19-07](libs/engine/tasks/items/TASK-E19-07.md), depois da TASK-E04-03. Somente documentação: nenhum código de player, 191 requisitos, 191 tarefas, 19 épicos.
+
+## Unreleased — 2026-11-09 (READMEs de CI nos seis módulos restantes) / Não lançado — 2026-11-09 (READMEs de CI nos seis módulos restantes)
+
+### Português
+
+Os READMEs de `vynamp-dsp`, `vynamp-encode`, `vynamp-engine`, `vynamp-player`,
+`vynamp-converter` e `vynamp-restore` já eram bilíngues, mas nenhum dizia que o
+repositório tem CI — os seis publicam `CI Gate` desde o passo 36. A seção `CI`
+entrou em inglês e português em cada um, sem texto copiado de um para o outro:
+cada README descreve os jobs do seu próprio `ci.yml`. São três formatos.
+`dsp` e `encode` rodam `fmt`, `clippy`, `test` e `machete`; `engine` acrescenta
+`arch`, a regra que pergunta ao `cargo tree` se algo abaixo dele cita um app —
+invariante daquele crate, não da família. Os três apps rodam `fmt`, `clippy`,
+`test` e uma matriz `build` de quatro alvos (Windows MSVC, Linux GNU, macOS
+Intel, macOS Apple Silicon), e não têm job `machete`: `[dependencies]` do
+`Cargo.toml` deles ainda está vazio, então a verificação de dependência não
+usada não teria em que se apoiar. A matriz é portão de compilação, não release —
+nada é enviado nem assinado.
+
+### English
+
+The READMEs of `vynamp-dsp`, `vynamp-encode`, `vynamp-engine`, `vynamp-player`,
+`vynamp-converter` and `vynamp-restore` were already bilingual, but none of them
+said the repository has CI — all six have published `CI Gate` since step 36.
+A `CI` section went into each in English and Portuguese, with no text copied
+between them: every README describes the jobs of its own `ci.yml`. There are
+three shapes. `dsp` and `encode` run `fmt`, `clippy`, `test` and `machete`;
+`engine` adds `arch`, the rule that asks `cargo tree` whether anything under it
+names an app — an invariant of that crate, not of the family. The three apps run
+`fmt`, `clippy`, `test` and a `build` matrix of four targets (Windows MSVC,
+Linux GNU, macOS Intel, macOS Apple Silicon), and have no `machete` job: their
+`Cargo.toml` `[dependencies]` is still empty, so the unused-dependency check
+would have nothing to stand on. The matrix is a compile gate, not a release —
+nothing is uploaded or signed.
+
+## Unreleased — 2026-11-09 (TASK-E19-05: CI Gate nos módulos, CI do MVP e READMEs) / Não lançado — 2026-11-09 (TASK-E19-05: CI Gate nos módulos, CI do MVP e READMEs)
+
+**EN** — `vynamp-decode` and `vynamp-output` had no workflow at all: the seed that
+created repositories in step 35 only wrote `.github/workflows/ci.yml` into an empty
+directory, and these two existed before it. Both now run `fmt`, `clippy`, `test` and
+`machete`, and publish the required status **`CI Gate`** from a `gate` job with
+`if: always()` reading `needs.*.result` — so a dependency that fails, is cancelled or
+never reports fails the gate. A job without `if: always()` is skipped when a
+dependency fails, and a skipped check is not a red one: the pull request sits
+`blocked` waiting for a status that will never arrive. The proof is an interrupted
+run, not a reading of the YAML: decode run `42650469273` had `test` and `machete`
+cancelled and `CI Gate` concluded `failure`.
+
+The MVP reference got its own CI in Node, running `serve` and `verify` chained in
+one step — a verification that does not re-extract through the server proves
+nothing — and the job was red on `ubuntu-22.04` for a reason worth writing down.
+`out/` is an artifact of *measured* geometry: `drawMini()` derives the minimap's
+visibility and content from the measured rect of `#graph-viewport`, which is `flex:1`
+under a text-sized header. Swapping the font family moves that rect by one pixel,
+which is enough to flip `overflow` at a different point in the click sweep, and
+`drawMini` leaves the previous state's children in place when it hides the element.
+Measured here: 499 files compared with 0 differing across four local runs; five files
+differing deterministically on the Linux runner. The runner is `windows-2022`, the
+family that froze `out/` — matching the platform is the fix, and re-freezing `out/`
+on another one is a different decision, for a maintainer.
+
+Two steps were also dead weight. `cargo install resvg` bought 33 seconds and nothing
+else, because `check-svg` is not a CI step (`out/check/report.json` lists 6 files
+that fail on renderer gaps awaiting the font and loader tasks). And the `Chrome` step
+used `chrome.exe --version`, which never returned: on Windows Chrome is a
+GUI-subsystem binary that neither writes to the console nor exits, so run
+`42654628242` sat in that step for 30 minutes with no output. It now reads
+`VersionInfo.ProductVersion` with `pwsh`.
+
+The three READMEs were already bilingual; what they did not say was that a CI exists,
+so the `CI` section was added in both languages to `vynamp-decode`, `vynamp-output`
+and `vynamp-mvp-reference`. No workflow in any of the ten repositories references
+Woodpecker as a CI system, and no `.woodpecker/` path survives in any of them.
+
+**PT** — `vynamp-decode` e `vynamp-output` não tinham workflow nenhum: o seed que
+criou repositórios no passo 35 só escrevia `.github/workflows/ci.yml` em diretório
+vazio, e esses dois existiam antes dele. Os dois passam a rodar `fmt`, `clippy`,
+`test` e `machete`, e a publicar o status exigido **`CI Gate`** a partir de um job
+`gate` com `if: always()` lendo `needs.*.result` — então dependência que falha, é
+cancelada ou nunca reporta reprova o gate. Um job sem `if: always()` é pulado quando
+uma dependência falha, e check pulado não é vermelho: o pull request fica `blocked`
+esperando um status que nunca vem. A prova é uma execução interrompida, não a leitura
+do YAML: o run `42650469273` do decode teve `test` e `machete` cancelados e o
+`CI Gate` concluiu `failure`.
+
+A referência do MVP ganhou CI próprio em Node, rodando `serve` e `verify` encadeados
+num passo só — uma verificação que não reextrai pelo servidor não prova nada —, e o
+job estava vermelho no `ubuntu-22.04` por um motivo que vale registrar. `out/` é
+artefato de geometria *medida*: `drawMini()` deriva a visibilidade e o conteúdo do
+minimapa do rect medido de `#graph-viewport`, que é `flex:1` sob um cabeçalho
+dimensionado por texto. Trocar a família de fonte move esse rect em um pixel, o que
+basta para virar `overflow` em outro ponto da varredura de cliques, e o `drawMini`
+deixa os filhos do estado anterior no lugar quando esconde o elemento. Medido aqui:
+499 arquivos comparados, 0 divergência, em quatro execuções locais; cinco arquivos
+divergindo de forma determinística no runner Linux. O runner é `windows-2022`, a
+família que congelou `out/` — igualar a plataforma é a correção, e recongelar `out/`
+em outra é decisão diferente, do mantenedor.
+
+Dois passos também eram peso morto. `cargo install resvg` comprava 33 segundos e nada
+mais, porque `check-svg` não é passo de CI (`out/check/report.json` lista 6 arquivos
+que reprovam por lacuna de renderizador, à espera das tasks de fonte e de carregador).
+E o passo `Chrome` usava `chrome.exe --version`, que nunca retornava: no Windows o
+Chrome é binário de subsistema GUI que não escreve no console nem termina, então o run
+`42654628242` ficou 30 minutos nesse passo sem saída. Agora ele lê
+`VersionInfo.ProductVersion` com `pwsh`.
+
+Os três READMEs já eram bilíngues; o que não diziam era que existe CI, então a seção
+`CI` foi acrescentada nas duas línguas em `vynamp-decode`, `vynamp-output` e
+`vynamp-mvp-reference`. Nenhum workflow de nenhum dos dez repositórios referencia
+Woodpecker como sistema de CI, e nenhum caminho `.woodpecker/` sobrevive em nenhum
+deles.
+
+## Unreleased — 2026-11-09 (TASK-E19-01 AC-5, READMEs bilíngues, JWT do Woodpecker) / Não lançado — 2026-11-09 (TASK-E19-01 AC-5, READMEs bilíngues, JWT do Woodpecker)
+
+**EN** — Three pendencies closed, and in each the finding was the gap between the
+claim and what anything checked. **AC-5 of TASK-E19-01** requires that no credential
+sits in the history. Nothing checked it: the Woodpecker preflight that looked for
+token shapes lived in `infra/ci/`, left with ADR-014, and no replacement was written.
+`cargo xtask check-secrets` now reads every blob reachable from every ref — a secret
+deleted in the next commit is still in the clone, and the working tree would call it
+clean — and reports the blob, the path and the line without ever printing the matched
+text, because CI logs are retained and a scanner that prints the secret has published
+it. It runs in the `tooling` job, and `check-delivery` fails if that step or the
+`git fetch --unshallow` it needs goes missing.
+
+Writing it surfaced two defects, both measured on this repository's own ~3,300
+objects. One `git cat-file -p` per blob costs a process start each: 330 s in one run
+and past 600 s in another, against 9.5 s batched. And `object_types` wrote every id
+before reading any output: 330 s sequentially against 9.5 s with the writer on its own
+thread. The second one was first described here as a deadlock; it is not — the
+sequential version terminates, and the timing test passes on both versions. What is
+recorded is the measurement, not a mechanism that was never confirmed.
+
+**The Woodpecker JWT was removed completely**, by the maintainer's decision on
+2026-11-09. The two hooks had gone in TASK-E19-06, but the token itself survived in an
+untracked backup at `.claude/settings.local.json.bak-30`; that file is gone and no
+copy remains in the tree. Revoking it at the service is not something this repository
+can do — the server was already dead — so the value simply no longer exists here.
+
+Five module READMEs became bilingual EN/PT with the status block, licence, security
+channel and scope that a public repository needs (`vynamp-dsp`, `vynamp-decode`,
+`vynamp-engine`, `vynamp-output`, `vynamp-player`), and the MVP reference README was
+repointed from the archived `vynamp-mediaplayer` and a `06-mvp-reference.md` that no
+longer exists to `jimmykedlyn/vynamp` and `design/07-pin-mvp.md`. Two places still
+called `vynamp-dsp` a private repository; the glossary now says public.
+
+**PT** — Três pendências fechadas, e em cada uma o achado foi a distância entre a
+afirmação e o que alguma coisa verificava. O **AC-5 da TASK-E19-01** exige que nenhum
+segredo esteja no histórico. Nada verificava: o preflight do Woodpecker que procurava
+forma de token morava em `infra/ci/`, saiu com a ADR-014, e nada o substituiu. O
+`cargo xtask check-secrets` lê agora todo blob alcançável de toda ref — segredo
+apagado no commit seguinte continua no clone, e a árvore de trabalho diria que está
+limpo — e informa o blob, o caminho e a linha sem nunca imprimir o texto casado,
+porque log de CI é retido e um scanner que imprime o segredo o publicou. Roda no job
+`tooling`, e o `check-delivery` reprova se esse passo ou o `git fetch --unshallow` de
+que ele depende sumir.
+
+Escrevê-lo revelou dois defeitos, os dois medidos nos ~3.300 objetos deste
+repositório. Um `git cat-file -p` por blob custa um processo por blob: 330 s numa
+execução e mais de 600 s em outra, contra 9,5 s em lote. E o `object_types` escrevia
+todo id antes de ler qualquer saída: 330 s em sequência contra 9,5 s com o escritor em
+thread própria. O segundo chegou a ser descrito aqui como deadlock; não é — a versão
+sequencial termina, e o teste de tempo passa nas duas. O que fica registrado é a
+medição, não um mecanismo que nunca foi confirmado.
+
+**O JWT do Woodpecker foi removido por completo**, por decisão do mantenedor em
+2026-11-09. Os dois hooks já tinham saído na TASK-E19-06, mas o token sobrevivia num
+backup não versionado em `.claude/settings.local.json.bak-30`; esse arquivo não existe
+mais e nenhuma cópia resta na árvore. Revogá-lo no serviço não é algo que este
+repositório possa fazer — o servidor já estava morto — então o valor simplesmente não
+existe mais aqui.
+
+Cinco READMEs de módulo passaram a ser bilíngues EN/PT com o bloco de estado, licença,
+canal de segurança e escopo que um repositório público precisa (`vynamp-dsp`,
+`vynamp-decode`, `vynamp-engine`, `vynamp-output`, `vynamp-player`), e o README da
+referência do MVP foi reapontado do `vynamp-mediaplayer` arquivado e de um
+`06-mvp-reference.md` que não existe mais para `jimmykedlyn/vynamp` e
+`design/07-pin-mvp.md`. Dois lugares ainda chamavam `vynamp-dsp` de repositório
+privado; o glossário agora diz público.
+
+## Unreleased — 2026-11-09 (dependencies: six Dependabot PRs, two of them broken) / Não lançado — 2026-11-09 (dependências: seis PRs do Dependabot, dois deles quebrados)
+
+**EN** — Six Dependabot PRs were open and four were safe. The other two did not
+compile, and neither did their descriptions say so: `sha2` 0.11 stopped implementing
+`LowerHex` on the digest — `format!("{:x}", …)` fails with `E0277` in `util::sha` and
+`release::source_digest` — and `quick-xml` 0.42 changed `QName::as_ref` to return
+`&str`, breaking two `from_utf8` calls in the icon gate, and deprecated
+`unescape_value` in favour of `normalized_value(XmlVersion)`. Both bumps were redone
+in one PR (`#16`) with the API work: a `util::hex` that encodes the digest bytes, and
+a `normalized_value` read. Both fixes carry tests, because both could regress
+silently — the source digest is compared against the one recorded in the release
+evidence, so a different hex spelling (uppercase, separators, a dropped leading zero)
+would break the comparison without breaking any build; and the SVG gate depends on
+reading the *unescaped* attribute, so a `fill="&#117;rl(#x)"` would be the same
+external reference as a literal `url(#x)` and would pass. The SVG test was verified
+red with a raw-value read before the fix. `vynamp-decode` and `vynamp-output` also
+had their README `Status` line corrected from "private repository" to "public
+repository", false since the repositories were opened.
+
+**PT** — Seis PRs do Dependabot estavam abertos e quatro eram seguros. Os outros dois
+não compilavam, e nem a descrição deles dizia isso: `sha2` 0.11 deixou de implementar
+`LowerHex` no digest — `format!("{:x}", …)` falha com `E0277` em `util::sha` e
+`release::source_digest` — e `quick-xml` 0.42 mudou `QName::as_ref` para devolver
+`&str`, quebrando dois `from_utf8` no gate de ícone, e depreciou `unescape_value` em
+favor de `normalized_value(XmlVersion)`. Os dois bumps foram refeitos num PR só
+(`#16`) com o trabalho de API: um `util::hex` que codifica os bytes do digest, e uma
+leitura por `normalized_value`. Os dois consertos têm teste, porque os dois
+regrediriam calados — o digest de source é comparado com o gravado na evidência de
+release, então outra grafia de hex (maiúscula, separador, zero à esquerda perdido)
+quebraria a comparação sem quebrar build nenhum; e o gate de SVG depende de ler o
+atributo **desescapado**, então um `fill="&#117;rl(#x)"` seria a mesma referência
+externa que um `url(#x)` literal e passaria. O teste de SVG foi verificado vermelho
+com a leitura crua antes do conserto. `vynamp-decode` e `vynamp-output` também
+tiveram a linha `Status` do README corrigida de "private repository" para "public
+repository", falsa desde que os repositórios foram abertos.
+
+## Unreleased — 2026-11-13 (STATE, NEXT e ORDER passam a ser gerados e conferidos) / Não lançado — 2026-11-13 (STATE, NEXT e ORDER passam a ser gerados e conferidos)
+
+**EN** — Three documents told a reader where the project stands, and none of them
+could be checked against the backlog, so all three drifted. `tasks/NEXT.md` still
+listed `TASK-E01-04` as pending after it had merged into `develop` (`6b83a8b`), and
+`STATE.md` lived outside git, in the maintainer's folder: a clone received no
+summary at all, and the file had no way of being verified. The fix is not a promise
+of discipline but the removal of the part that ages from human hands. `STATE.md` is
+now versioned at the repository root, and the part of it and of `tasks/NEXT.md` that
+changes with every delivered TASK lives in a block between
+`<!-- BEGIN GENERATED: <name> -->` and `<!-- END GENERATED: <name> -->`. The new
+`tasks/ORDER.md` is generated whole: it is the topological order of the backlog's
+dependencies, 25 waves, each TASK with title, owning module, phase, priority and
+what it depends on. `cargo xtask docs-sync` rewrites all three; `cargo xtask
+check-docs` fails when any of them diverges from `tasks/backlog.json`, and it runs
+in the `specs` job of the umbrella CI. The rule is deliberately narrow: the gate
+compares only what is derivable from the backlog, because a gate that judges prose
+fails on style. `AGENTS.md` §4.7 and §4.8 were corrected to match — the old text
+sent `STATE.md` outside git, which the new gate would have failed on its own rule.
+The generated blocks carry no date and no SHA: a date ages the next day and a SHA
+changes on every merge, and a summary carrying both becomes daily maintenance that
+lies in between. Measured: `check-docs` passes with 215 tasks; breaking one cell of
+`ORDER.md` and one count of `STATE.md` each turned it red naming the file, and both
+were restored. Documentation and tooling only; no player code.
+
+**PT** — Três documentos diziam ao leitor onde o projeto está, e nenhum podia ser
+conferido contra o backlog, então os três defasaram. O `tasks/NEXT.md` ainda listava
+`TASK-E01-04` como pendente depois de ela ter entrado em `develop` (`6b83a8b`), e o
+`STATE.md` morava fora do git, na pasta do mantenedor: quem clonava não recebia
+resumo nenhum, e o arquivo não tinha como ser verificado. A correção não é promessa
+de disciplina, é tirar da mão humana a parte que envelhece. O `STATE.md` passa a ser
+versionado na raiz do repositório, e a parte dele e do `tasks/NEXT.md` que muda a
+cada TASK entregue vive num bloco entre `<!-- BEGIN GENERATED: <nome> -->` e
+`<!-- END GENERATED: <nome> -->`. O novo `tasks/ORDER.md` é gerado inteiro: é a
+ordem topológica das dependências do backlog, 25 ondas, cada TASK com título, módulo
+dono, fase, prioridade e do que depende. `cargo xtask docs-sync` reescreve os três;
+`cargo xtask check-docs` reprova quando qualquer um diverge de `tasks/backlog.json`,
+e ele roda no job `specs` do CI do umbrella. A regra é estreita de propósito: o gate
+compara só o que é derivável do backlog, porque um gate que julga prosa reprova por
+estilo. O `AGENTS.md` §4.7 e §4.8 foram corrigidos junto — o texto antigo mandava o
+`STATE.md` para fora do git, e o gate novo reprovaria a própria regra. Os blocos
+gerados não carregam data nem SHA: data envelhece no dia seguinte e SHA muda a cada
+merge, e um resumo que carrega os dois vira manutenção diária que mente no
+intervalo. Medido: `check-docs` passa com 215 tasks; quebrar uma célula do
+`ORDER.md` e uma contagem do `STATE.md` deixou o gate vermelho nomeando o arquivo, e
+os dois foram restaurados. Somente documentação e ferramental; nenhum código de
+player.
+
+## Unreleased — 2026-11-11 (ADR-002: o gate media um arquivo que existia) / Não lançado — 2026-11-11 (ADR-002: o gate media um arquivo que existia)
+
+**EN** — [ADR-002](adr/ADR-002-audio-core.md) said, in its step-43 gate table,
+that the decoder registry spike did not exist, citing an empty
+`find . -name '*.rs' | grep -i registry`. The file exists: 182 lines at
+`libs/decode/crates/vynamp-decode-core/src/registry.rs`, added in `7f47c0a`
+(2026-10-23), and present in the `4af4dd5` pin the umbrella carried when the
+wrong line was written in `cca18ff` (2026-11-09). A false line was blocking the
+whole M0 milestone, so the gate was re-measured from the code rather than
+re-read. The same pass wrote the section the TASK-E01-01 deliverable had never
+got — "a ADR-002 com versões/features propostas": nine crates at `0.0.0`,
+`edition 2024`, MSRV 1.99, seven features on the facade and none on the other
+eight crates, zero registry packages in `Cargo.lock`, 151 corpus files and 77
+manifest entries, the output library at `0.0.0` with its core already merged
+into `develop` (`976b236`) and 133 tests green. ADR-002 is now accepted in part:
+the residue ADR-011 explicitly preserved (domain/engine/control in Rust,
+restricted RT callback, whole transparent path separate from float DSP) stands
+on the evidence of TASK-E01-01 and TASK-E01-02; the Symphonia/CPAL candidates
+stay only as a record of what ADR-011 replaced. Two stale claims found in
+ADR-011 are recorded here rather than fixed there, because that ADR has its own
+owner: MP1/2/3 are described as "plano 03, ainda não escrito" when plan 03 is
+written and executed, and the output core is described as "em PR #1, ainda não
+integrado ao develop" when it has been in `develop` since 2026-11-07.
+Documentation only.
+
+**PT** — A [ADR-002](adr/ADR-002-audio-core.md) afirmava, na tabela do gate do
+passo 43, que o spike de decoder registry não existia, citando um
+`find . -name '*.rs' | grep -i registry` vazio. O arquivo existe: 182 linhas em
+`libs/decode/crates/vynamp-decode-core/src/registry.rs`, criado em `7f47c0a`
+(2026-10-23) e presente no pin `4af4dd5` que o umbrella carregava quando a linha
+errada foi escrita em `cca18ff` (2026-11-09). Uma linha falsa estava bloqueando o
+marco M0 inteiro, então o gate foi remedido no código em vez de relido. A mesma
+passagem escreveu a seção que o `deliverable` da TASK-E01-01 nunca teve — "a
+ADR-002 com versões/features propostas": nove crates em `0.0.0`, `edition 2024`,
+MSRV 1.99, sete features na fachada e nenhuma nas outras oito crates, zero
+pacotes de registry no `Cargo.lock`, 151 arquivos de corpus e 77 entradas de
+manifesto, a biblioteca de saída em `0.0.0` com o core já integrado ao `develop`
+(`976b236`) e 133 testes verdes. A ADR-002 passa a aceita em parte: o resíduo que
+a ADR-011 explicitamente preservou (domínio/engine/controle em Rust, RT callback
+restrita, caminho transparente inteiro separado do DSP float) fica de pé com a
+evidência das TASK-E01-01 e TASK-E01-02; os candidatos Symphonia/CPAL ficam
+apenas como registro do que a ADR-011 substituiu. Duas afirmações desatualizadas
+achadas na ADR-011 ficam registradas aqui e não corrigidas lá, porque aquela ADR
+tem outro dono: MP1/2/3 aparecem como "plano 03, ainda não escrito" quando o plano
+03 está escrito e executado, e o core da saída aparece como "em PR #1, ainda não
+integrado ao develop" quando ele está no `develop` desde 2026-11-07. Somente
+documentação.
+
+## Unreleased — 2026-11-10 (ponteiros de execução que apontavam para trabalho entregue) / Não lançado — 2026-11-10 (ponteiros de execução que apontavam para trabalho entregue)
+
+**EN** — Two files told a reader where to start, and both were stale in the same
+direction: they described finished work as pending. `tasks/NEXT.md` was frozen at
+2026-10-14 and listed six TASKs to execute first, three of which had already
+closed (`E11-01`, `E01-02`, `E02-11`); it now leads with what closed, names
+`TASK-E01-01` as the next task — the gate the [ADR-002](adr/ADR-002-audio-core.md)
+declares for its own unfreezing — and states what mobile does not have: no
+converter, no restore, and the DSP layout adapted rather than ported, with iOS as
+phase 6 (`E20`). Two claims in the first draft were wrong and were corrected
+against the repository: the ADR cited was `002-versao-features`, which does not
+exist, and the Android DSP work is not `E05-09` (network and streaming) but
+`E13-05` for the basic EQ, with the full chain staying in `E04-01`. The nine
+`tasks/README.md` files, emitted by step 37, had three defects in their header: the
+count was glued to the text (`57tarefa(s)`), the number did not come from
+`tasks/backlog.json`, and every file said "the last two are engineering", a sentence
+that describes no file. The count is now derived from the backlog — total, product
+and engineering, naming the engineering ones — and the seven module repositories
+carry the fix; the umbrella re-pins to those commits.
+**The first correction classified engineering by epic (`E19`, `CI`) and was wrong:**
+the rule lives in `xtask/src/validate.rs`, which requires a `REQ` from every product
+task and from no engineering one, so engineering is the TASK **without a `REQ`** —
+`TASK-CI-01` and `TASK-CI-02` in the umbrella, and none in the seven modules. The
+seven `E19` tasks carry `REQ-E19-01`..`REQ-E19-07` and are product tasks; the
+`engine`, which step 37's header listed as owning two engineering tasks (`E19-03`,
+`E19-07`), owns none. All nine headers were redone by the gate's rule, and the
+umbrella's `57` had never been wrong: at `23319a1` it was 57 product plus 2
+engineering, and the table has 59 rows — what was missing was the space between the
+number and the word.
+
+**A fourth defect, found after the merge:** the `Estado` column of those same nine
+tables was frozen at step 37. Seven rows disagreed with `tasks/backlog.json`, the
+file that owns the state — five in the umbrella (`E11-01`, `E15-03`, `E19-01`,
+`E19-02`, `CI-02`) and one each in the player and in the output. They were synced,
+and the umbrella README now says on which date the states were checked, because a
+column nobody revalidates is a claim about a past that reads like a claim about now.
+
+Markdown and pins only: no player code, 191 requirements, 199 tasks, 19 epics.
+
+**PT** — Dois arquivos diziam a um leitor por onde começar, e ambos estavam
+desatualizados na mesma direção: descreviam trabalho entregue como pendente.
+`tasks/NEXT.md` estava congelado em 2026-10-14 e listava seis TASKs para executar
+primeiro, três das quais já tinham fechado (`E11-01`, `E01-02`, `E02-11`); agora
+começa pelo que fechou, nomeia `TASK-E01-01` como a próxima — o gate que a
+[ADR-002](adr/ADR-002-audio-core.md) declara para se descongelar — e declara o que
+o mobile não tem: converter, restore, e o layout do DSP adaptado em vez de portado,
+com iOS como fase 6 (`E20`). Duas afirmações do primeiro rascunho estavam erradas e
+foram corrigidas contra o repositório: a ADR citada era `002-versao-features`, que
+não existe, e o DSP Android não é `E05-09` (rede e streaming) e sim `E13-05` para o
+EQ básico, com a cadeia completa permanecendo em `E04-01`. Os nove `tasks/README.md`,
+emitidos pelo passo 37, tinham três defeitos no cabeçalho: a contagem estava colada
+no texto (`57tarefa(s)`), o número não vinha do `tasks/backlog.json`, e todo arquivo
+dizia "as duas últimas são de engenharia" — frase que não descreve arquivo nenhum.
+A contagem agora é derivada do backlog — total, produto e engenharia, nomeando as de
+engenharia — e os sete repositórios de módulo carregam a correção; o umbrella
+re-pina nesses commits.
+**A primeira correção classificou engenharia pelo épico (`E19`, `CI`) e estava errada:**
+a regra vive em `xtask/src/validate.rs`, que exige `REQ` de toda tarefa de produto e de
+nenhuma de engenharia, então engenharia é a TASK **sem `REQ`** — `TASK-CI-01` e
+`TASK-CI-02`, no umbrella, e nenhuma nos sete módulos. As sete do épico `E19` carregam
+`REQ-E19-01`..`REQ-E19-07` e são de produto; o `engine`, que o cabeçalho do passo 37
+listava como dono de duas tarefas de engenharia (`E19-03`, `E19-07`), não tem nenhuma.
+Os nove cabeçalhos foram refeitos pela regra do gate, e o `57` do umbrella nunca tinha
+estado errado: em `23319a1` eram 57 de produto mais 2 de engenharia, e a tabela tem 59
+linhas — faltava o espaço entre o número e a palavra.
+
+**Um quarto defeito, achado depois do merge:** a coluna `Estado` dessas mesmas nove
+tabelas estava congelada no passo 37. Sete linhas discordavam do `tasks/backlog.json`,
+que é o dono do estado — cinco no umbrella (`E11-01`, `E15-03`, `E19-01`, `E19-02`,
+`CI-02`) e uma no player e uma no output. Foram sincronizadas, e o README do umbrella
+agora diz em que data os estados foram conferidos, porque coluna que ninguém revalida
+é afirmação sobre o passado que se lê como afirmação sobre o presente.
+
+Somente Markdown e pins: nenhum código de player, 191 requisitos, 199 tarefas, 19 épicos.
+
+## Unreleased — 2026-11-10 (autoria das TASKs vira gate) / Não lançado — 2026-11-10 (autoria das TASKs vira gate)
+
+**EN** — The authoring rules of the TASKs existed only as prose, and nothing
+measured them. Measured, they failed: 113 `Boundary` bullets said what a task does
+*not* do without saying who does, so the reader had nobody to hold the excluded
+scope to and the next task repeated the same gap. `cargo xtask check-authoring`
+ports the nine rules to `xtask` and a new `authoring` job puts it in CI, required by
+the `CI Gate` aggregate; `xtask/src/validate.rs` fails if the aggregate stops
+depending on it, because a job that runs but is not aggregated blocks no merge. Two
+decisions in the gate are worth review. The owner named in R1 may be an ADR or a
+document, not only a TASK: several boundaries are maintainer decisions no task
+covers, and inventing a task to satisfy the gate would produce a fictitious owner —
+so the cited ADR has to exist in `adr/` and the cited document has to exist on disk,
+and `README.md` does not count because it is cited to list tasks, not to name an
+owner. And the document path is resolved in two roots, the umbrella and the TASK's
+own repository: a module spec lives at `apps/player/specs/ui.md`, and a player bullet
+that says `specs/ui.md` is citing real authority — reading only the umbrella root
+would reject the correct bullet. The 113 bullets were then rewritten to name their
+owner, keeping each original argument, and the gate now reports
+`{"blocking":0,"result":"passed","tasks":199,"warnings":15}`; the 15 warnings are
+legitimate short bullets and short `When` cells and block nothing. `engineering/04-ci.md`
+and `CONTRIBUTING.md` were corrected to list the real jobs and the commands a
+contributor actually runs. Markdown and tooling only: no player code, 191
+requirements, 199 tasks, 19 epics.
+
+**PT** — As regras de autoria das TASKs existiam só como prosa, e nada as media.
+Medidas, elas reprovavam: 113 bullets de `Boundary` diziam o que a tarefa *não* faz
+sem dizer quem faz, então o leitor não tinha a quem cobrar o escopo excluído e a
+tarefa seguinte repetia a mesma lacuna. `cargo xtask check-authoring` porta as nove
+regras para o `xtask` e um job `authoring` novo as põe no CI, exigido pelo agregado
+`CI Gate`; `xtask/src/validate.rs` reprova se o agregado deixar de depender dele,
+porque job que roda mas não está no agregado não bloqueia merge nenhum. Duas
+decisões do gate merecem revisão. O dono nomeado na R1 pode ser uma ADR ou um
+documento, não só uma TASK: várias fronteiras são decisões do mantenedor que tarefa
+nenhuma cobre, e inventar uma tarefa para satisfazer o gate produziria um dono
+fictício — então a ADR citada precisa existir em `adr/` e o documento citado precisa
+existir em disco, e `README.md` não conta porque é citado para listar tarefas, não
+para nomear dono. E o caminho do documento é resolvido em duas raízes, a do umbrella
+e a do repositório da TASK: a spec de um módulo mora em `apps/player/specs/ui.md`, e
+um bullet do player que diz `specs/ui.md` cita autoridade real — olhar só a raiz do
+umbrella reprovaria o bullet correto. Os 113 bullets foram então reescritos para
+nomear seu dono, preservando o argumento original de cada um, e o gate passa a
+reportar `{"blocking":0,"result":"passed","tasks":199,"warnings":15}`; os 15 avisos
+são bullets curtos e `When` curto legítimos e não bloqueiam.
+`engineering/04-ci.md` e `CONTRIBUTING.md` foram corrigidos para listar os jobs reais
+e os comandos que um contribuidor de fato roda. Somente Markdown e ferramental:
+nenhum código de player, 191 requisitos, 199 tarefas, 19 épicos.
+
+## Unreleased — 2026-11-09 (TASK-E19-04, TASK-CI-01 and TASK-CI-02: own repos, tasks gate) / Não lançado — 2026-11-09 (TASK-E19-04, TASK-CI-01 e TASK-CI-02: repos próprios, gate de TASKs)
+
+**EN** — Three tasks closed, and the interesting part of each is what was wrong
+before. `TASK-E19-04`: `02-vynamp-converter.md` still described `vynamp-encode` as a
+*private* repository, false since the repositories went public, and neither canonical
+tool spec cited a repository URL at all; both now do, read back from the REST API. The
+three module `specs/README.md` files opened with "Normative: the code follows the spec",
+which puts the module repository itself as the source — they now state that the
+normative text lives in the main repository and point at the canonical document, and
+each `specs/*.md` header repeats it. `vynamp-encode` has no canonical document of its
+own: its norm is §1 of the converter spec, and that is where its skeleton points
+rather than inventing a fourth document. `vynamp-fases` is not a repository
+(`GET` returns 404), so the reference to `01-arvore-final.md` is plain text, not a
+link. The three repositories now carry `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE`,
+`SECURITY.md` and `CONTRIBUTING.md` in addition to the bilingual READMEs, and
+`visibility=public` was read from the API rather than assumed. `TASK-CI-02`: a new
+`cargo xtask check-tasks` and a `tasks` job in `ci.yml`, required by the gate. It
+enforces six rules over the backlog and the TASK Markdown, and its `AC-4`/`AC-5`
+contradict each other as written — a red naming *exactly five* tasks and a green once
+those five are written cannot both hold at one commit, because six tasks were outside
+`planned` without written criteria. The rule applied is the one both describe: every
+task outside `planned` whose criteria are not written fails the gate. No exception was
+added between the red and the green; the seven tasks were authored instead, and
+`TASK-E19-06`'s `Then` column was left untouched even where it says "seven repos"
+where there are ten, because that column is the approved requirement. `TASK-CI-01`
+was already met except for `AC-4`: the unpinned-action error named the file *stem* and
+no line. It now reports `Unpinned action <ref> at ci.yml:<line> (<yaml path>)`, pairing
+each reference with its own line in document order — searching by the action text
+would give every repeated `uses:` the first one's line, which is the case the
+criterion exists for. `engineering/04-ci.md` described the four pre-step-34 jobs and
+an `apps/desktop` that does not exist; corrected to the five real jobs. Documentation,
+tooling and repository governance only: no player code, 191 requirements, 193 tasks,
+19 epics.
+
+**PT** — Três TASKs fechadas, e a parte interessante de cada uma é o que estava
+errado antes. `TASK-E19-04`: `02-vynamp-converter.md` ainda descrevia `vynamp-encode`
+como repositório *privado*, falso desde a abertura, e nenhuma das specs canônicas
+citava URL de repositório; ambas citam agora, lidas de volta da API REST. As três
+`specs/README.md` de módulo abriam com "Normativas: o código segue a spec", o que põe
+o repo de módulo como fonte — passam a declarar que o texto normativo vive no
+repositório principal e apontam o documento canônico, e o cabeçalho de cada
+`specs/*.md` repete isso. `vynamp-encode` não tem documento canônico próprio: sua
+norma é §1 da spec do converter, e é para lá que o esqueleto aponta em vez de inventar
+um quarto documento. `vynamp-fases` não é repositório (`GET` devolve 404), então a
+referência a `01-arvore-final.md` é texto, não link. Os três repositórios passam a ter
+`LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE`, `SECURITY.md` e `CONTRIBUTING.md` além dos
+READMEs bilíngues, e `visibility=public` foi lido da API, não presumido. `TASK-CI-02`:
+novo `cargo xtask check-tasks` e job `tasks` no `ci.yml`, exigido pelo gate. Aplica
+seis regras sobre o backlog e o Markdown das TASKs, e seus `AC-4`/`AC-5` contradizem-se
+como escritos — um vermelho nomeando *exatamente cinco* TASKs e um verde quando essas
+cinco estiverem escritas não cabem no mesmo commit, porque seis estavam fora de
+`planned` sem critério escrito. A regra aplicada é a que os dois descrevem: toda TASK
+fora de `planned` sem critério escrito reprova. Nenhuma exceção foi introduzida entre
+o vermelho e o verde; as sete TASKs foram autoradas. A coluna `Then` da `TASK-E19-06`
+ficou intacta mesmo dizendo "sete repos" onde são dez, porque aquela coluna é o
+requisito aprovado. `TASK-CI-01` já estava atendida exceto no `AC-4`: o erro de ação
+sem SHA nomeava o *file stem* e nenhuma linha. Agora reporta `Unpinned action <ref> at
+ci.yml:<linha> (<caminho yaml>)`, casando cada referência com a sua própria linha na
+ordem do documento — buscar pelo texto da ação daria a todas as ocorrências repetidas
+de `uses:` a linha da primeira, que é justamente o caso que o critério existe para
+cobrir. `engineering/04-ci.md` descrevia os quatro jobs de antes do passo 34 e um
+`apps/desktop` que não existe; corrigido para os cinco jobs reais. Somente
+documentação, ferramental e governança de repositório: nenhum código de player, 191
+requisitos, 193 tarefas, 19 épicos.
+
+## Unreleased — 2026-11-08 (TASK-E19-06: repositórios públicos e branches protegidas) / Não lançado — 2026-11-08 (TASK-E19-06: repositórios públicos e branches protegidas)
+
+**EN** — TASK-E19-06 executed. The ten repositories are public with `main` and
+`develop` protected: `CI Gate` required in strict mode, required pull request with
+stale-review dismissal, conversation resolution, admins subject to the rules, and
+force push and deletion blocked. `cargo xtask repo protect --repo <owner/name>
+--reviews 0` applied it and `cargo xtask repo audit` reads it back with no pending
+item. `--reviews 0` is not a shortcut: with a single collaborator account and
+`enforce_admins=true`, `--reviews 1` would leave every pull request unmergeable,
+including the maintainer's. Three defects were found and fixed on the way: private
+vulnerability reporting was off in all nine public repositories, so `AC-1` was not
+met; `vynamp-output`'s description ended in "(private; opening later)", exactly what
+`AC-3` forbids, and was the only one of the ten filled in; and `SECURITY.md`,
+`CODE_OF_CONDUCT.md`, `CONTRIBUTING.md` and `README.md` told readers to open a
+public issue because the channel "goes live in TASK-E19-06" while pointing at
+`vynamp-mediaplayer`, now archived. The advisory URLs move to `jimmykedlyn/vynamp`.
+`vynamp-mvp-reference` is deliberately excluded from branch protection: it has no
+`develop` and no workflow, so requiring `CI Gate` there would block every pull
+request instead of guarding one; it stays public with reporting enabled. Two
+Woodpecker webhooks were deleted (decode, output) and `vynamp-mediaplayer` and
+`vitrola` were archived. Still open: the six module repositories without `LICENSE`
+are public, which is TASK-E19-04. Documentation and remote configuration only: no
+player code, 191 requirements, 191 tasks, 19 epics.
+
+**PT** — TASK-E19-06 executada. Os dez repositórios são públicos com `main` e
+`develop` protegidas: `CI Gate` exigido em modo strict, pull request obrigatório
+com dismiss de revisão obsoleta, conversações resolvidas, administradores sujeitos
+às regras, e force push e exclusão bloqueados. `cargo xtask repo protect --repo
+<owner/name> --reviews 0` aplicou, e `cargo xtask repo audit` lê de volta sem
+pendência. `--reviews 0` não é atalho: com uma única conta colaboradora e
+`enforce_admins=true`, `--reviews 1` deixaria todo pull request sem merge possível,
+inclusive o do mantenedor. Três defeitos foram encontrados e corrigidos no caminho:
+o relato privado de vulnerabilidade estava desligado nos nove repositórios
+públicos, então `AC-1` não estava atendido; a descrição de `vynamp-output` terminava
+em "(privada; abertura futura)", exatamente o que `AC-3` proíbe, e era a única das
+dez preenchida; e `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md` e
+`README.md` mandavam abrir issue pública porque o canal "entra no ar na
+TASK-E19-06", apontando para `vynamp-mediaplayer`, agora arquivado. As URLs de
+advisory passam para `jimmykedlyn/vynamp`. `vynamp-mvp-reference` fica de fora da
+proteção de propósito: não tem `develop` nem workflow, então exigir `CI Gate` ali
+bloquearia todo pull request em vez de guardar um; segue público com o relato
+habilitado. Dois webhooks do Woodpecker foram apagados (decode, output) e
+`vynamp-mediaplayer` e `vitrola` foram arquivados. Continua aberto: os seis
+repositórios de módulo sem `LICENSE` estão públicos, o que é a TASK-E19-04.
+Somente documentação e configuração remota: nenhum código de player, 191
+requisitos, 191 tarefas, 19 épicos.
 
 ## Unreleased — 2026-11-08 (step 33: agent definitions) / Não lançado — 2026-11-08 (passo 33: definições de agente)
 
@@ -504,8 +1049,8 @@ de player, 191 requisitos, 191 tarefas, 19 épicos.
 carries **16** VU meters, not 12 — every count derived from the old number was
 rewritten. **M6:** Woodpecker is removed in full; CI is GitHub Actions only
 ([ADR-014](adr/ADR-014-publico-dsp-interno.md)),
-and `_arquivo/` is created with `INDEX.md`, which records the reason for every
-file it holds. **M11:** the inherited anchor SHA `29e14e6` is recorded. The
+and the archive directory was created with `INDEX.md`, which records the reason for every
+file it holds (later removed in step 38). **M11:** the inherited anchor SHA `29e14e6` is recorded. The
 `cargo xtask bundle-spec` subcommand is gone: it packaged the five
 `bootstrap/*` templates, all of which are now archived, so the command could
 only fail; its only job was producing the ZIP package this umbrella no longer
@@ -525,8 +1070,8 @@ player code, 191 requirements, 191 tasks, 19 epics.
 ter **16** VU meters, não 12 — toda contagem derivada do número antigo foi
 reescrita. **M6:** o Woodpecker é removido por inteiro; o CI é só GitHub
 Actions ([ADR-014](adr/ADR-014-publico-dsp-interno.md)),
-e `_arquivo/` é criado com `INDEX.md`, que registra o motivo de cada arquivo
-guardado ali. **M11:** o SHA-âncora herdado `29e14e6` fica registrado. O
+e o diretório de arquivo é criado com `INDEX.md`, que registra o motivo de cada arquivo
+guardado ali (depois removido no passo 38). **M11:** o SHA-âncora herdado `29e14e6` fica registrado. O
 subcomando `cargo xtask bundle-spec` sai: ele empacotava os cinco templates de
 `bootstrap/*`, todos agora arquivados, então o comando só podia falhar; seu
 único serviço era produzir o ZIP que este umbrella deixou de ser.
@@ -566,7 +1111,7 @@ counter also counts other tests' RT sections running in parallel — that is why
 render's), and concurrency tests must not depend on the scheduler. [04-outputs-hires](reference/audio/04-outputs-hires.md)
 records the measured order of magnitude as an expectation reference, not a
 target. The two raw probe JSONs, their SHA-256, the environment and the
-50-run loop of the clock test go to `docs/evidence/PR/task-e01-02/`, and [TASK-E01-02](tasks/items/TASK-E01-02.md)
+50-run loop of the clock test go to `docs/evidence/PR/task-e01-02/`, and [TASK-E01-02](libs/output/tasks/items/TASK-E01-02.md)
 now states each acceptance criterion with what was measured and what is still
 missing. The same section of [01-engine.md](reference/audio/01-engine.md) also
 registers the clock's **known limitation** — queued underrun or drain silence
@@ -598,7 +1143,7 @@ render), e teste de concorrência não pode depender do escalonador.
 [04-outputs-hires](reference/audio/04-outputs-hires.md) registra a ordem de grandeza
 medida como referência de expectativa, não como meta. Os dois JSON do probe, o
 SHA-256 deles, o ambiente e a repetição de 50 execuções do teste de clock vão
-para `docs/evidence/PR/task-e01-02/`, e a [TASK-E01-02](tasks/items/TASK-E01-02.md)
+para `docs/evidence/PR/task-e01-02/`, e a [TASK-E01-02](libs/output/tasks/items/TASK-E01-02.md)
 passa a declarar cada critério de aceite com o que foi medido e o que falta. A
 mesma seção de [01-engine.md](reference/audio/01-engine.md) registra também a
 **limitação conhecida** do clock — silêncio de underrun ou de drenagem

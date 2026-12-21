@@ -2,10 +2,10 @@ use crate::util::*;
 use anyhow::{Result, bail, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 fn common(root: &Path) -> Result<PathBuf> {
     Ok(root
@@ -73,9 +73,8 @@ pub fn worktree(root: &Path, agent: &str, id: &str, slug: &str, kind: &str) -> R
         "Already in isolated worktree; do not nest"
     );
     ensure!(
-        Command::new("git")
+        local_git(root)
             .args(["check-ignore", "-q", "--no-index", ".worktrees/"])
-            .current_dir(root)
             .status()?
             .success(),
         ".worktrees/ must be ignored"
@@ -116,6 +115,62 @@ pub fn worktree(root: &Path, agent: &str, id: &str, slug: &str, kind: &str) -> R
     }
     result
 }
+pub fn archive(root: &Path, agent: &str, id: &str, archive: &Path) -> Result<()> {
+    task(root, id)?;
+    let shared = common(root)?;
+    ensure!(
+        git(root, &["rev-parse", "--show-superproject-working-tree"])?.is_empty()
+            && PathBuf::from(git(root, &["rev-parse", "--absolute-git-dir"])?).canonicalize()?
+                == shared
+            && PathBuf::from(git(root, &["rev-parse", "--show-toplevel"])?).canonicalize()?
+                == root.canonicalize()?,
+        "Run archiving from the root checkout, not a worktree or submodule"
+    );
+    let claim = shared.join("auralis/claims").join(id);
+    let rec = read_json(claim.join("owner.json"))?;
+    ensure!(rec["task"] == id, "Claim task differs; preserve it");
+    ensure!(rec["agent"] == agent, "Worktree belongs to another agent");
+    let path = PathBuf::from(string(&rec, "path")?);
+    ensure!(
+        path.is_absolute() && path.exists(),
+        "Claimed worktree is missing"
+    );
+    let archive = archive.canonicalize()?;
+    ensure!(archive.is_dir(), "Archive directory does not exist");
+    ensure!(
+        archive != path.canonicalize()?,
+        "Archive must differ from worktree"
+    );
+    for file in ["HEAD.txt", "status.txt", "origin-develop.txt"] {
+        ensure!(archive.join(file).is_file(), "Archive is missing {file}");
+    }
+    let branch = string(&rec, "branch")?;
+    let head = git(&path, &["rev-parse", "HEAD"])?;
+    let status = git(&path, &["status", "--porcelain"])?;
+    let manifest = json!({
+        "task": id,
+        "agent": agent,
+        "path": path,
+        "branch": branch,
+        "head": head,
+        "status_sha256": Sha256::digest(status.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        "archive": archive,
+    });
+    write_json(archive.join("archive-manifest.json"), &manifest)?;
+    run(
+        root,
+        "git",
+        &["worktree", "remove", "--force", &command_path(&path)?],
+    )?;
+    fs::remove_file(claim.join("owner.json"))?;
+    fs::remove_dir(claim)?;
+    println!("{}", serde_json::to_string_pretty(&manifest)?);
+    Ok(())
+}
+
 pub fn remove(root: &Path, agent: &str, id: &str) -> Result<()> {
     task(root, id)?;
     let shared = common(root)?;
@@ -183,9 +238,8 @@ pub fn remove(root: &Path, agent: &str, id: &str) -> Result<()> {
     };
     for base in bases {
         ensure!(
-            Command::new("git")
+            local_git(root)
                 .args(["merge-base", "--is-ancestor", &head, base])
-                .current_dir(root)
                 .status()?
                 .success(),
             "Unmerged commits in {base}; removal refused"
@@ -200,9 +254,8 @@ pub fn remove(root: &Path, agent: &str, id: &str) -> Result<()> {
     )
     .unwrap_or_else(|_| "HEAD".to_owned());
     ensure!(
-        Command::new("git")
+        local_git(root)
             .args(["merge-base", "--is-ancestor", &head, &deletion_base])
-            .current_dir(root)
             .status()?
             .success(),
         "Branch deletion not merged into upstream/checkout HEAD; removal refused"
@@ -222,7 +275,7 @@ pub fn guard(root: &Path) -> Result<()> {
         !b.is_empty() && b != "main" && b != "develop",
         "Commit blocked on main/develop/detached HEAD"
     );
-    ensure!(Regex::new(r"^(?:(?:feature|fix|chore|hotfix)/task-e\d{2}-\d{2}-claude-[a-z0-9]+(?:-[a-z0-9]+)*|chore/claude-[a-z0-9]+(?:-[a-z0-9]+)*|release/\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?)$")?.is_match(&b),"Commit blocked: invalid Gitflow branch");
+    ensure!(Regex::new(r"^(?:(?:feature|fix|chore|hotfix)/task-e\d{2}-\d{2}-claude-[a-z0-9]+(?:-[a-z0-9]+)*|task/TASK-E\d{2}-\d{2}|chore/claude-[a-z0-9]+(?:-[a-z0-9]+)*|release/\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?)$")?.is_match(&b),"Commit blocked: invalid Gitflow branch");
     Ok(())
 }
 const PROTECTED: [&str; 2] = ["main", "develop"];

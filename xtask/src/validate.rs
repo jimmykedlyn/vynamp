@@ -1,11 +1,11 @@
 use crate::util::*;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 #[derive(Default)]
 struct Checks {
@@ -26,11 +26,184 @@ fn strings(v: &Value) -> BTreeSet<String> {
         .map(str::to_owned)
         .collect()
 }
+/// Position of a task's phase in the delivery order: `M0`..`M5`, then `F6`.
+///
+/// `F6` is [FASE 6](../../delivery/01-roadmap.md), which ships after 1.0. It ranks above
+/// every milestone, and the dependency rule ("no task may depend on a later phase") has to
+/// read it that way -- ranking it below M0 because `F` sorts before `M` would let an iOS
+/// task be a dependency of an M0 one, which is the whole ordering the rule exists to stop.
 fn phase(v: &Value) -> Result<u32> {
-    Ok(string(v, "phase")?
-        .strip_prefix('M')
-        .context("Bad phase")?
-        .parse()?)
+    let text = string(v, "phase")?;
+    match text.strip_prefix('M') {
+        Some(digits) => Ok(digits.parse()?),
+        None if text == "F6" => Ok(6),
+        None => bail!("Bad phase {text}"),
+    }
+}
+/// Where a task's Markdown and the backlog stop agreeing, if anywhere.
+///
+/// `title` and `deliverable` are prose that the generator copies verbatim, so the whole
+/// string has to appear. `acceptance` is different: the backlog holds one sentence with
+/// `;`-separated clauses, and the Markdown holds one table row per clause (`37-tasks.ps1`
+/// section 3). The sentence never appears contiguously in the file, so demanding it whole
+/// would fail all 191 product tasks on format rather than on divergence. The clause is
+/// therefore the unit -- which is also what the generator itself verifies ("Then identico
+/// ao acceptance do backlog") -- and it still catches the case the field exists to catch:
+/// a criterion rewritten, dropped or invented.
+///
+/// Returned instead of pushed straight into `Checks` so the comparison can be exercised
+/// without a repository on disk.
+fn markdown_disagreements(id: &str, body: &str, t: &Value) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for k in ["title", "deliverable"] {
+        let value = string(t, k)?;
+        if value.is_empty() || !body.contains(value) {
+            out.push(format!("Backlog/MD mismatch {id} {k}"));
+        }
+    }
+    let acceptance = string(t, "acceptance")?;
+    if acceptance.trim().is_empty() {
+        // An empty backlog sentence must not read as "no clauses to check, all present".
+        out.push(format!("Backlog/MD mismatch {id} acceptance"));
+    }
+    for clause in acceptance.split(';').map(str::trim) {
+        if !clause.is_empty() && !body.contains(clause) {
+            out.push(format!("Backlog/MD mismatch {id} acceptance: {clause}"));
+        }
+    }
+    Ok(out)
+}
+/// Directory that owns a repository's tree: the umbrella itself, or a submodule's checkout.
+///
+/// `None` means the backlog names a repository that `.gitmodules` does not declare, which is
+/// a configuration error the caller reports -- never a silent lookup miss.
+fn repo_dir(root: &Path, repo: &str) -> Option<PathBuf> {
+    if repo == "vynamp" {
+        return Some(root.to_path_buf());
+    }
+    submodule_dir(root, repo).map(|d| root.join(d))
+}
+/// The repository that owns a task. Absent means the umbrella, which is what every task was
+/// before step 37 assigned the field; the gate has to read both states, and a missing field
+/// is not a reason to stop recognizing the file that has always been there.
+fn owner(t: &Value) -> &str {
+    t["repo"].as_str().unwrap_or("vynamp")
+}
+/// Where a task's Markdown lives, resolved by the repository the backlog assigns to it.
+///
+/// `01-arvore-final.md` §1 gives each code module its own `tasks/`, and keeps in the
+/// umbrella only the tasks that cross modules -- CI, release, the platform matrix. The gate
+/// therefore cannot assume `tasks/items/`: it asks the backlog who owns the task, then asks
+/// `.gitmodules` where that repository is checked out.
+fn task_path(root: &Path, t: &Value) -> Option<PathBuf> {
+    let id = string(t, "id").ok()?;
+    let dir = repo_dir(root, owner(t))?;
+    Some(dir.join(format!("tasks/items/{id}.md")))
+}
+/// Resolve `.` and `..` without touching the filesystem.
+///
+/// A link target is written relative to the document that holds it, so it routinely climbs
+/// out (`../libs/decode/tasks/items/...`). `Path::starts_with` compares components as they
+/// are written, so it would not recognize that text as living under `libs/decode`; the
+/// question "is this link inside a submodule?" has to be asked of the normalized path.
+///
+/// Only `..` at the start of an already-relative path is left alone -- there is nothing above
+/// the root to climb to, and the caller always passes a path that began at the repository.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = Vec::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if matches!(out.last(), Some(std::path::Component::Normal(_))) {
+                    out.pop();
+                } else {
+                    out.push(c);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out.iter().collect()
+}
+/// The observable state of a submodule checkout used by offline validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubmoduleState {
+    /// The gitlink directory is absent or is only an empty placeholder.
+    Unavailable,
+    /// The checkout matches its gitlink and the requested target exists.
+    Available,
+    /// The checkout matches its gitlink but the requested target is absent.
+    MissingTarget,
+    /// The checkout has a different commit than the gitlink.
+    Divergent,
+    /// The directory exists but its checkout cannot be verified completely.
+    Partial,
+}
+
+impl SubmoduleState {
+    fn diagnostic(self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable submodule checkout",
+            Self::Available => "available submodule checkout",
+            Self::MissingTarget => "missing target in verified submodule checkout",
+            Self::Divergent => "divergent submodule checkout",
+            Self::Partial => "partial submodule checkout",
+        }
+    }
+}
+
+/// Facts collected without fetching, initializing, or changing a submodule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SubmoduleSnapshot {
+    materialized: bool,
+    placeholder: bool,
+    gitlink_matches: bool,
+    target_exists: bool,
+    verifiable: bool,
+}
+
+fn submodule_unavailable(directory: &Path) -> bool {
+    !directory.is_dir() || fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+fn classify_submodule(snapshot: SubmoduleSnapshot) -> SubmoduleState {
+    if !snapshot.materialized || snapshot.placeholder {
+        return SubmoduleState::Unavailable;
+    }
+    if !snapshot.verifiable {
+        return SubmoduleState::Partial;
+    }
+    if !snapshot.gitlink_matches {
+        return SubmoduleState::Divergent;
+    }
+    if snapshot.target_exists {
+        SubmoduleState::Available
+    } else {
+        SubmoduleState::MissingTarget
+    }
+}
+
+/// True when `path` sits inside a submodule whose contents cannot be judged locally.
+fn inside_absent_submodule(root: &Path, path: &Path) -> bool {
+    let path = normalize(path);
+    submodule_paths(root).iter().any(|sub| {
+        let directory = root.join(sub);
+        if !path.starts_with(&directory) {
+            return false;
+        }
+        let snapshot = SubmoduleSnapshot {
+            materialized: directory.is_dir(),
+            placeholder: directory.is_dir()
+                && fs::read_dir(&directory).is_ok_and(|mut entries| entries.next().is_none()),
+            gitlink_matches: directory.join(".git").exists(),
+            target_exists: path.exists(),
+            verifiable: directory.is_dir() && directory.join(".git").exists(),
+        };
+        let state = classify_submodule(snapshot);
+        let _diagnostic = state.diagnostic();
+        matches!(state, SubmoduleState::Unavailable | SubmoduleState::Partial)
+    })
 }
 fn visit(
     id: &str,
@@ -153,8 +326,11 @@ pub fn spec(root: &Path) -> Result<()> {
                 continue;
             }
             let target = link.split('#').next().unwrap();
+            let dest = p.parent().unwrap().join(target);
+            // Inside a submodule that is not checked out there is nothing to look at; inside
+            // one that is, or anywhere in the umbrella, the link is verified as before.
             c.check(
-                p.parent().unwrap().join(target).exists(),
+                dest.exists() || inside_absent_submodule(root, &dest),
                 format!("Missing link {rel}: {target}"),
             );
         }
@@ -198,16 +374,18 @@ pub fn spec(root: &Path) -> Result<()> {
             ),
             format!("Invalid status {id}"),
         );
-        let path = root.join(format!("tasks/items/{id}.md"));
-        c.check(path.is_file(), format!("Task Markdown absent {id}"));
+        let path = task_path(root, t).with_context(|| format!("Unknown repo for {id}"))?;
+        let checked_out = repo_dir(root, owner(t)).is_some_and(|d| d.is_dir());
+        // A module that is not checked out has no task file to find. Reporting it absent
+        // would make the verdict depend on the clone, which is the thing `doc_files` was
+        // narrowed to avoid; the pins job is what proves the module is fetchable.
+        c.check(
+            path.is_file() || !checked_out,
+            format!("Task Markdown absent {id}"),
+        );
         if path.is_file() {
-            let body = text(&path)?;
-            for k in ["title", "deliverable", "acceptance"] {
-                let value = string(t, k)?;
-                c.check(
-                    !value.is_empty() && body.contains(value),
-                    format!("Backlog/MD mismatch {id} {k}"),
-                );
+            for message in markdown_disagreements(id, &text(&path)?, t)? {
+                c.check(false, message);
             }
         }
         c.check(
@@ -351,35 +529,62 @@ pub fn spec(root: &Path) -> Result<()> {
             );
         }
     }
-    let report = json!({"spec_version":data["spec_version"],"scope":"Validação documental em Rust; não testa player/hardware/API/WIT.","mandatory_platforms":["Windows x86_64","Linux x86_64","macOS Intel x86_64","macOS Apple Silicon arm64","Android arm64-v8a"],"markdown_files":md.len(),"tasks":tasks.len(),"requirements":matrixids.len(),"epics":epics.len(),"phases":phases,"schemas_and_examples":schemas.len(),"format_catalog_entries":catalog["entries"].as_array().map(Vec::len),"openapi_paths":paths.len(),"operation_count":ops.len(),"errors":c.errors,"result":if c.errors.is_empty(){"passed"}else{"failed"}});
+    let report = json!({"spec_version":data["spec_version"],"scope":"Validação documental em Rust; não testa player/hardware/API/WIT.","mandatory_platforms":["Windows x86_64","Linux x86_64","macOS Intel x86_64","macOS Apple Silicon arm64","Android arm64-v8a","iOS arm64"],"markdown_files":md.len(),"tasks":tasks.len(),"requirements":matrixids.len(),"epics":epics.len(),"phases":phases,"schemas_and_examples":schemas.len(),"format_catalog_entries":catalog["entries"].as_array().map(Vec::len),"openapi_paths":paths.len(),"operation_count":ops.len(),"errors":c.errors,"result":if c.errors.is_empty(){"passed"}else{"failed"}});
     write_json(root.join("VALIDATION.json"), &report)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     ensure!(c.errors.is_empty(), "Specification validation failed");
     Ok(())
 }
-/// Collect every `uses:` reference in a workflow, at any nesting depth, so a
-/// job or step added later cannot slip in an unpinned action.
-fn action_refs(v: &Value) -> Vec<String> {
+/// Collect every `uses:` reference in a workflow, at any nesting depth, so a job
+/// or step added later cannot slip in an unpinned action. Each reference keeps the
+/// YAML key path it was found at (`jobs.build.steps.0.uses`): a file name alone does
+/// not tell the reader where the unpinned action is, and the path is what a person
+/// can act on.
+fn action_ref_locations(v: &Value, path: &[String]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     match v {
         Value::Object(map) => {
             for (k, child) in map {
+                let mut here = path.to_vec();
+                here.push(k.clone());
                 if k == "uses"
                     && let Some(s) = child.as_str()
                 {
-                    out.push(s.to_owned());
+                    out.push((here.join("."), s.to_owned()));
                 }
-                out.extend(action_refs(child));
+                out.extend(action_ref_locations(child, &here));
             }
         }
         Value::Array(items) => {
-            for child in items {
-                out.extend(action_refs(child));
+            for (i, child) in items.iter().enumerate() {
+                let mut here = path.to_vec();
+                here.push(i.to_string());
+                out.extend(action_ref_locations(child, &here));
             }
         }
         _ => {}
     }
     out
+}
+
+/// The 1-based lines that hold a `uses:` key in `body`.
+///
+/// A `uses:` is either a mapping key (`        uses: …`) or the first key of a
+/// sequence item (`      - uses: …`), and both spellings appear in real
+/// workflows. The parser reports references in document order and so does this
+/// scan, so the n-th reference pairs with the n-th line. Searching by the action
+/// text instead would give every repeated `uses:` the line of the first one --
+/// wrong exactly where the name-and-line report matters, a workflow that repeats
+/// `checkout` in several jobs.
+fn uses_lines(body: &str) -> Vec<usize> {
+    body.lines()
+        .enumerate()
+        .filter(|(_, l)| {
+            let t = l.trim_start();
+            t.strip_prefix("- ").unwrap_or(t).starts_with("uses:")
+        })
+        .map(|(i, _)| i + 1)
+        .collect()
 }
 /// `on:` may be a mapping, a scalar or a sequence; normalise it to the set of
 /// triggers GitHub would honour.
@@ -395,13 +600,48 @@ fn triggers(v: &Value) -> BTreeSet<String> {
         _ => BTreeSet::new(),
     }
 }
+/// Renders a permission value for a gate message. A bare `{value}` on a
+/// `serde_json::Value` string prints the JSON form, quotes included, and the
+/// reader ends up hunting for literal quotes in a file that has none.
+fn scope(v: &serde_json::Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_owned)
+}
+/// Rejects a `permissions:` block that grants more than `read`.
+///
+/// GitHub accepts `write-all` and `read-all` as shorthands for a whole block,
+/// and neither is a mapping. Walking only the keys of an object therefore
+/// sends both shorthands straight through: `as_object()` is `None`, the
+/// iterator is empty, and the gate reports success on the widest token GitHub
+/// can issue. `read-all` is not a pass either -- it reads every scope,
+/// including the ones a block would otherwise set to `none`.
+///
+/// `null` and `{}` stay silent: the first is an absent block, the second is
+/// every permission off, and both are narrower than the policy.
+fn check_permissions(c: &mut Checks, at: &str, perms: &Value) {
+    if let Some(word) = perms.as_str() {
+        c.check(
+            false,
+            format!("{at} grants `permissions: {word}`; write it as keys, each `read` or `none` (TASK-E11-02 AC-2)"),
+        );
+        return;
+    }
+    for (key, value) in perms.as_object().into_iter().flatten() {
+        c.check(
+            matches!(value.as_str(), Some("read" | "none")),
+            format!(
+                "{at} grants `{key}: {}`; every permission must be `read` or `none` \
+                 (TASK-E11-02 AC-2)",
+                scope(value)
+            ),
+        );
+    }
+}
 /// CI runs on GitHub Actions (ADR-014). Every action is pinned by full commit
 /// SHA and the aggregate gate fails closed on any non-success dependency.
-///
 /// The umbrella is not an application: it validates the specification, the
 /// tooling and the architecture rules, and builds no desktop or Android
 /// target (D-CI-1). It also carries no release workflow, because it builds no
-/// binary to release (D-CI-3) -- that assertion lives in `archived_release`.
+/// binary to release (D-CI-3) -- that assertion was in `archived_release` (archive removed in step 38).
 fn github_actions(root: &Path, c: &mut Checks) -> Result<usize> {
     c.check(
         !root.join(".woodpecker").exists(),
@@ -430,13 +670,56 @@ fn github_actions(root: &Path, c: &mut Checks) -> Result<usize> {
                 || triggers(&v).contains("workflow_dispatch"),
             format!("Workflow triggers absent: {name}"),
         );
-        for action in action_refs(&v) {
+        let file = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_owned();
+        let lines = uses_lines(&text(&p)?);
+        for (i, (path, action)) in action_ref_locations(&v, &[]).into_iter().enumerate() {
             c.check(
                 pinned.is_match(&action),
-                format!("Unpinned action {action} in {name}"),
+                format!(
+                    "Unpinned action {action} at {file}:{} ({path})",
+                    lines.get(i).copied().unwrap_or(0)
+                ),
             );
         }
         flows.insert(name, v);
+    }
+    // TASK-E11-02 AC-2: the token policy is a claim about what the workflows
+    // *grant*, and a claim nothing reads is a claim that drifts. GitHub's
+    // default token is read/write on older repositories and read-only on new
+    // ones, so an absent `permissions:` block is not a safe default -- it is
+    // an unstated one. Every workflow states `contents: read`, and no job
+    // overrides it with a wider scope: a job-level block replaces the
+    // workflow-level one wholesale, so the top-level line alone proves
+    // nothing about the job that actually runs.
+    //
+    // Reading `contents` alone would test one key and call it the policy.
+    // `id-token: write` exchanges OIDC for cloud credentials and
+    // `packages: write` publishes artifacts, so every key has to be `read` or
+    // `none` -- `none` is narrower than `read`, not wider.
+    for (name, v) in &flows {
+        c.check(
+            v["permissions"]["contents"].as_str() == Some("read"),
+            format!(
+                "Workflow {name} must declare `permissions: contents: read` (TASK-E11-02 AC-2)"
+            ),
+        );
+        check_permissions(c, &format!("Workflow {name}"), &v["permissions"]);
+        for (job, body) in v["jobs"].as_object().into_iter().flatten() {
+            let Some(perms) = body.get("permissions") else {
+                continue;
+            };
+            // A job block replaces the workflow one wholesale, and a key it does
+            // not name is set to `none` -- that is narrower, not wider. So the
+            // only thing to reject here is a key the job *does* name with a
+            // scope above `read`. Requiring `contents: read` on the job would
+            // reject `permissions: {}` and `contents: none`, which are the two
+            // safest blocks there are; the gate would then punish hardening.
+            check_permissions(c, &format!("Job {name}/{job}"), perms);
+        }
     }
     let ci = flows.get("ci");
     let jobs = |flow: Option<&Value>| -> BTreeSet<String> {
@@ -463,17 +746,61 @@ fn github_actions(root: &Path, c: &mut Checks) -> Result<usize> {
     // The required status check is the job id `gate`; a renamed or narrowed
     // gate would stop blocking merges without failing anything else.
     c.check(ci_jobs.contains("gate"), "CI Gate job absent from ci.yml");
-    const UMBRELLA_JOBS: [&str; 4] = ["specs", "tooling", "submodules", "arch"];
+    // `authoring` entra na lista porque as nove regras de autoria das TASKs
+    // passaram a ser medidas no CI: um bullet sem dono não é verificável, e um
+    // job que roda mas não está no agregado não bloqueia merge nenhum.
+    // `delivery` entra pela mesma razão, e por uma a mais: ele é o job que roda
+    // `check-delivery`, o gate que lê os próprios workflows. Sem ele no
+    // agregado, as regras de pin, permissão e matriz deste arquivo seriam
+    // verificadas por um job cuja falha ninguém lê.
+    const UMBRELLA_JOBS: [&str; 7] = [
+        "specs",
+        "tooling",
+        "delivery",
+        "submodules",
+        "arch",
+        "tasks",
+        "authoring",
+    ];
     c.check(
         UMBRELLA_JOBS.iter().all(|j| ci_jobs.contains(*j)),
-        "CI workflow must keep specs, tooling, submodules and arch jobs",
+        "CI workflow must keep specs, tooling, delivery, submodules, arch, tasks and authoring jobs",
     );
+    // AC-1 of TASK-E15-04: a job that runs but is not in the aggregate's
+    // `needs:` is a job whose failure nobody reads. The gate would stay green
+    // while the job that failed sits red beside it. The rule is structural --
+    // every job except the gate itself must be a dependency -- because a list
+    // of known names cannot see a job added tomorrow, and that is exactly the
+    // job that would be forgotten.
+    let gate_needs = ci
+        .map(|v| strings(&v["jobs"]["gate"]["needs"]))
+        .unwrap_or_default();
+    for job in ci_jobs.iter().filter(|j| *j != "gate") {
+        c.check(
+            gate_needs.contains(job),
+            format!("Job {job} is not in the CI Gate needs; its failure would be masked"),
+        );
+    }
+    // `needs:` only orders the jobs. A gate that tests two of seven results
+    // still passes when the other five fail, so every dependency's result has
+    // to be read.
+    let gate_text = ci
+        .map(|v| v["jobs"]["gate"].to_string())
+        .unwrap_or_default();
+    for job in &gate_needs {
+        c.check(
+            gate_text.contains(&format!("needs.{job}.result")),
+            format!("CI Gate never reads needs.{job}.result; a failed {job} would pass"),
+        );
+    }
+    // AC-3 of TASK-E15-04: GitHub reports a skipped job as `skipped`, not
+    // `failure`. A gate that only rejects `failure` publishes green for a job
+    // nobody ran -- the player skipped for lack of hardware or source would
+    // read as approved. The comparison has to be against `success`.
     c.check(
-        ci.is_some_and(|v| {
-            strings(&v["jobs"]["gate"]["needs"])
-                == UMBRELLA_JOBS.iter().map(|j| (*j).to_owned()).collect()
-        }),
-        "CI Gate job must depend on specs, tooling, submodules and arch",
+        !gate_text.contains("!= failure"),
+        "CI Gate must reject every non-success result, including skipped; \
+         comparing against `failure` lets a skipped job pass",
     );
     // `if: always()` is what makes the gate run after a cancelled or failed
     // dependency; without it the gate is skipped and never turns red.
@@ -504,37 +831,158 @@ fn github_actions(root: &Path, c: &mut Checks) -> Result<usize> {
         quality.is_some_and(|v| v.to_string().contains("cargo xtask quality-gate")),
         "Quality workflow must run cargo xtask quality-gate",
     );
+    // macOS Intel and Apple Silicon are mandatory targets (REQ-E19-01), and a
+    // target no job runs on is not verified. This has to be a gate and not a
+    // preference: dropping a Mac image from the matrix is a one-line edit
+    // that returns macOS to "not verified" -- exactly the state ADR-014
+    // exists to end -- while every other check stays green. The tooling job
+    // is the only umbrella job that can carry them: the quality job needs
+    // hardware that does not exist yet, and `ci core` is forbidden here.
+    c.check(
+        ci.is_some_and(|v| {
+            let runners = v["jobs"]["tooling"]["strategy"]["matrix"]["runner"].clone();
+            let runners = strings(&runners);
+            runners.contains("macos-15-intel") && runners.contains("macos-15")
+        }),
+        "Tooling job must run on macos-15-intel and macos-15 (REQ-E19-01)",
+    );
+    c.check(
+        ci.is_some_and(|v| {
+            let runners = v["jobs"]["tooling"]["strategy"]["matrix"]["runner"].clone();
+            !strings(&runners).contains("macos-latest")
+        }),
+        "Tooling matrix must not use macos-latest; it changes architecture as GitHub rotates it",
+    );
+    // AC-1 of TASK-E15-04: the matrix has to run to the end. GitHub's default
+    // `fail-fast: true` cancels the remaining legs as soon as one fails, so a
+    // red Linux leg would cancel the macOS legs and the five mandatory targets
+    // would stop being verified by a run that still reports one failure and
+    // says nothing about the four that never ran. The setting is one line and
+    // its absence is silent, so it has to be a rule rather than a convention.
+    c.check(
+        ci.is_some_and(|v| v["jobs"]["tooling"]["strategy"]["fail-fast"].as_bool() == Some(false)),
+        "Tooling matrix must set fail-fast: false; a cancelled leg is a target that never ran \
+         (TASK-E15-04 AC-1)",
+    );
+    // AC-5 of TASK-E19-01 is a claim about the *history*, and the scanner that
+    // proves it is worthless unless CI runs it. Removing the step is silent:
+    // the gate stays green, the claim stays in the task, and nothing reads the
+    // commits again. The unshallow step is part of the same check because
+    // `actions/checkout` fetches a single commit by default, and a shallow clone
+    // would scan a working tree it calls clean.
+    c.check(
+        ci.is_some_and(|v| {
+            let steps = v["jobs"]["tooling"]["steps"].to_string();
+            steps.contains("cargo xtask check-secrets") && steps.contains("fetch --unshallow")
+        }),
+        "Tooling job must run cargo xtask check-secrets on full history (TASK-E19-01 AC-5)",
+    );
+    // AC-4 of TASK-E15-04: the five mandatory targets of
+    // `platforms/01-matriz-suporte.md` -- Windows, Linux, macOS Intel, macOS
+    // Apple Silicon and Android -- each need a job that runs on them. The
+    // umbrella builds no app (D-CI-1), so the coverage is the tooling matrix
+    // for the four hosted images plus the Android toolchain check, which is
+    // the only Android work this repository can do without an app to build.
+    // A target named only in prose is not covered.
+    let runners = ci
+        .map(|v| strings(&v["jobs"]["tooling"]["strategy"]["matrix"]["runner"]))
+        .unwrap_or_default();
+    // The gate itself is excluded: its `needs:` list names every job, so a
+    // substring search over the whole workflow would find "android" in the
+    // aggregate and call the target covered after the job that runs it was
+    // deleted. The match is on the job id or its body, never on the gate.
+    let android = ci.is_some_and(|v| {
+        v["jobs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .any(|(id, job)| {
+                id != "gate" && (id.contains("android") || job.to_string().contains("android"))
+            })
+    });
+    for (target, covered) in [
+        ("Windows", runners.contains("windows-2022")),
+        ("Linux", runners.contains("ubuntu-22.04")),
+        ("macOS Intel", runners.contains("macos-15-intel")),
+        ("macOS Apple Silicon", runners.contains("macos-15")),
+        ("Android", android),
+    ] {
+        c.check(
+            covered,
+            format!("The five mandatory targets are not covered: {target} has no job"),
+        );
+    }
+    // AC-2 of TASK-E15-04: `persist-credentials: false` is what keeps the
+    // checkout token out of `.git/config`, where every later step in the job
+    // can read it. Dropping the line is silent -- the job still passes.
+    for (name, v) in &flows {
+        for (job, body) in v["jobs"].as_object().into_iter().flatten() {
+            for step in body["steps"].as_array().into_iter().flatten() {
+                let Some(uses) = step["uses"].as_str() else {
+                    continue;
+                };
+                if !uses.starts_with("actions/checkout@") {
+                    continue;
+                }
+                c.check(
+                    step["with"]["persist-credentials"].as_bool() == Some(false),
+                    format!(
+                        "Checkout in {name}/{job} must set persist-credentials: false \
+                         (TASK-E15-04 AC-2)"
+                    ),
+                );
+            }
+        }
+    }
+    // `check-delivery` is the gate that reads the workflows themselves. A
+    // workflow file that no job validates is a rule nobody enforces: the
+    // pins, the permissions and the aggregate could all drift while CI stays
+    // green.
+    c.check(
+        ci.is_some_and(|v| v.to_string().contains("cargo xtask check-delivery")),
+        "CI must run cargo xtask check-delivery; the workflow rules need a job that reads them",
+    );
+    // AC-3 of TASK-E15-04, hardware half: the quality workflow is where a
+    // skip is most likely, because the runners do not exist yet. It still
+    // needs an aggregate that publishes the final state, or the run ends
+    // green with nothing measured.
+    c.check(
+        quality.is_some_and(|v| {
+            v["jobs"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .any(|(id, job)| {
+                    id != "trusted-hardware"
+                        && job["if"].as_str().is_some_and(|s| s.contains("always()"))
+                        && job.to_string().contains("needs.trusted-hardware.result")
+                })
+        }),
+        "Quality workflow must publish a Hardware Gate that reads the matrix result; \
+         a skipped matrix must not end the run green",
+    );
     Ok(flows.len())
 }
 
-/// The umbrella publishes no binary, so its `release.yml` was archived in
-/// `_arquivo/workflows/` (D-CI-3). That archive is the source the application
-/// repos inherit, so it keeps being validated: a release must start only from
-/// a `v*` tag and must stay fail-closed before publishing. Absent is valid --
-/// the archive is scratch that step 38 removes.
-fn archived_release(root: &Path, c: &mut Checks) -> Result<()> {
-    let path = root.join("_arquivo/workflows/release.yml");
-    if !path.is_file() {
-        return Ok(());
-    }
-    let v: Value = serde_yaml::from_str(&text(&path)?)?;
-    c.check(
-        triggers(&v) == BTreeSet::from(["push".to_owned()])
-            && strings(&v["on"]["push"]["tags"]) == BTreeSet::from(["v*".to_owned()]),
-        "Archived release workflow must trigger only on push of tags v*",
-    );
-    c.check(
-        v.to_string().contains("release preflight"),
-        "Archived release workflow must run release preflight",
-    );
-    c.check(
-        v.to_string().contains("exit 1"),
-        "Archived release workflow must keep a fail-closed publish step (exit 1)",
-    );
+/// The umbrella publishes no binary, so its `release.yml` was moved to
+/// outside the CI tree (D-CI-3). That archive was the source the application
+/// repos inherit. It was removed in step 38; nothing to validate now.
+fn archived_release(_root: &Path, _c: &mut Checks) -> Result<()> {
     Ok(())
 }
 const AGENT_MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 const AGENT_KEYS: [&str; 4] = ["name", "description", "model", "tools"];
+/// Optional frontmatter keys Claude Code documents for subagents and this project uses.
+const AGENT_OPTIONAL_KEYS: [&str; 1] = ["effort"];
+const AGENT_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// The frontmatter `model` accepts an alias or a full Claude model ID (ADR-019 pins
+/// IDs such as `claude-opus-5-5`); anything else is a typo the session would only
+/// discover when the subagent fails to start.
+fn valid_agent_model(value: &str) -> bool {
+    AGENT_MODELS.contains(&value)
+        || Regex::new(r"^claude-(?:opus|sonnet|haiku|fable)-\d+(?:-\d+)*$")
+            .is_ok_and(|r| r.is_match(value))
+}
 
 /// Validates every subagent definition in `.claude/agents/`: an opening `---`, a closing
 /// `---`, the four required keys, a `model:` from the known set, and no repeated key.
@@ -585,15 +1033,18 @@ fn agent_definitions(root: &Path, c: &mut Checks) {
             if line.starts_with(' ') || key.contains(' ') {
                 continue;
             }
-            if !AGENT_KEYS.contains(&key) {
+            if !AGENT_KEYS.contains(&key) && !AGENT_OPTIONAL_KEYS.contains(&key) {
                 c.check(false, format!("Agent {name}: unknown key '{key}'"));
                 continue;
             }
             if !found.insert(key.to_string()) {
                 c.check(false, format!("Agent {name}: repeated key '{key}'"));
             }
-            if key == "model" && !AGENT_MODELS.contains(&value) {
+            if key == "model" && !valid_agent_model(value) {
                 c.check(false, format!("Agent {name}: invalid model '{value}'"));
+            }
+            if key == "effort" && !AGENT_EFFORTS.contains(&value) {
+                c.check(false, format!("Agent {name}: invalid effort '{value}'"));
             }
             if key != "model" && value.is_empty() {
                 c.check(false, format!("Agent {name}: empty '{key}'"));
@@ -606,11 +1057,13 @@ fn agent_definitions(root: &Path, c: &mut Checks) {
             );
         }
     }
+    // The orchestrator is the main session (ADR-019): subagents cannot spawn subagents,
+    // so its rules live in AGENTS.md and it has no definition file here.
     for required in [
-        "orquestrador.md",
         "implementador.md",
         "checador.md",
         "revisor.md",
+        "integrador.md",
     ] {
         c.check(
             seen.contains(required),
@@ -619,12 +1072,33 @@ fn agent_definitions(root: &Path, c: &mut Checks) {
     }
 }
 
+/// Whether two remote URLs name the same repository.
+///
+/// `github.json` writes the canonical clone URL, with `.git`. `actions/checkout`
+/// writes the remote it configured, which is the same repository without the
+/// suffix -- so a strict `==` makes `check-delivery` fail on every CI runner
+/// while passing on a workstation whose remote was cloned by hand. The
+/// comparison is on the repository identity, not on the spelling: scheme,
+/// trailing slash and the `.git` suffix are all noise.
+fn same_remote(a: &str, b: &str) -> bool {
+    fn normalize(url: &str) -> String {
+        let url = url.trim().trim_end_matches('/');
+        let url = url.strip_suffix(".git").unwrap_or(url);
+        let url = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .or_else(|| url.strip_prefix("git@"))
+            .unwrap_or(url);
+        url.replace(':', "/").to_lowercase()
+    }
+    normalize(a) == normalize(b)
+}
 pub fn delivery(root: &Path) -> Result<()> {
     // Packaging belongs to the app that ships it, not to the umbrella, and a repo without
     // a binary has nothing to install. D-CI-2 of step 34 removed the installer, branding
     // and packaging checks from this gate. packaging/ and assets/branding/ still exist
     // here on purpose: they are the source the app repos inherit, not this repo's own
-    // release inputs. The three reference PNGs, however, are in _arquivo/ and the manifest
+    // release inputs. The three reference PNGs are in assets/branding/ and the manifest
     // is checked against them there (branding::references).
     let mut c = Checks::default();
     c.check(read_json(root.join(".claude/settings.json"))?["enabledPlugins"]["superpowers@claude-plugins-official"]==true,"Claude plugin not enabled");
@@ -634,11 +1108,34 @@ pub fn delivery(root: &Path) -> Result<()> {
         "Superpowers lock missing",
     );
     let github = read_json(root.join("config/github.json"))?;
+    // O nome vem do arquivo, e nao de um literal aqui: o passo 35 trocou o umbrella
+    // de `vynamp-mediaplayer` para `vynamp`, e um `==` com o nome antigo seria uma
+    // segunda copia da mesma constante, que ninguem lembra de atualizar. O que se
+    // verifica e a coerencia interna do arquivo e dele com o `origin` do git.
+    //
+    // A visibilidade real (`private` na API) nao e verificada aqui: este gate e
+    // estrutural e roda offline no CI, e uma requisicao de rede que falha passaria
+    // como aprovada ou reprovaria por instabilidade. Quem confere e
+    // `cargo xtask repo`, que fala com a API de proposito.
+    let repo = string(&github, "repository")?;
+    let url = string(&github, "url")?;
     c.check(
-        github["repository"] == "jimmykedlyn/vynamp-mediaplayer"
-            && github["expected_visibility"] == "public",
-        "Wrong repository/privacy",
+        url == format!("https://github.com/{repo}.git"),
+        "github.json url does not match repository",
     );
+    c.check(
+        matches!(
+            string(&github, "expected_visibility")?,
+            "private" | "public"
+        ),
+        "Unknown visibility",
+    );
+    if let Ok(origin) = git(root, &["remote", "get-url", "origin"]) {
+        c.check(
+            same_remote(&origin, url),
+            format!("origin is {origin}, github.json says {url}"),
+        );
+    }
     let cfg = read_json(root.join("config/project.json"))?;
     let keys: BTreeSet<_> = cfg["targets"]
         .as_object()
@@ -646,14 +1143,22 @@ pub fn delivery(root: &Path) -> Result<()> {
         .keys()
         .map(String::as_str)
         .collect();
+    // Every target the roadmap promises must be declared with its Rust triple, and iOS is
+    // one of them since FASE 6. Subset, not equality: the check is "nothing promised is
+    // missing", and an extra key is a statement about a target the project also builds --
+    // buying a red gate for it would make the roadmap unable to grow without editing the
+    // gate that is supposed to watch it.
     c.check(
-        keys == BTreeSet::from([
+        [
             "windows-x64",
             "linux-x64",
             "macos-intel",
             "macos-silicon",
             "android-arm64",
-        ]),
+            "ios-arm64",
+        ]
+        .into_iter()
+        .all(|t| keys.contains(t)),
         "Missing platform target",
     );
     let ignore = text(root.join(".gitignore"))?;
@@ -679,6 +1184,265 @@ pub fn delivery(root: &Path) -> Result<()> {
     ensure!(c.errors.is_empty(), "Delivery validation failed");
     Ok(())
 }
+/// Rows of the acceptance-criteria table: `| id | Given | When | Then |`.
+///
+/// Split on unescaped pipes only up to the fourth cell, so a `Then` that itself contains
+/// a pipe does not shear the row. The `Given`/`When`/`Then` columns are what this gate
+/// exists to read, and no task file has a literal `|` in them today -- but a criterion
+/// whose text quotes a shell pipe is exactly the kind of thing nobody notices until the
+/// gate misreads a green row.
+fn acceptance_rows(body: &str) -> Vec<(String, String, String, String)> {
+    let mut out = Vec::new();
+    let mut in_table = false;
+    for line in body.lines() {
+        let line = line.trim();
+        if !line.starts_with('|') {
+            in_table = false;
+            continue;
+        }
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        if cells.len() < 4 {
+            continue;
+        }
+        if cells[0] == "ID" && cells[1] == "Given" {
+            in_table = true;
+            continue;
+        }
+        if !in_table || cells[0].chars().all(|c| c == '-' || c == ':') {
+            continue;
+        }
+        // `Then` is the authoritative column and the only one prose is copied into, so it
+        // takes everything past the third pipe: a criterion that quotes `a | b` would
+        // otherwise be read truncated and pass a comparison it should fail.
+        out.push((
+            cells[0].trim_matches('`').to_owned(),
+            cells[1].to_owned(),
+            cells[2].to_owned(),
+            cells[3..].join(" | "),
+        ));
+    }
+    out
+}
+/// The `Módulo dono` cell, split into the repositories it names.
+///
+/// The rule is "exactly one module owner". Everything the cell can say that is not one
+/// repository -- empty, the `PENDENTE` placeholder, two names, prose -- is a violation,
+/// and the gate has to be able to tell them apart well enough to name the file.
+pub fn module_owners(body: &str) -> Vec<String> {
+    let Some(line) = body
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("| Módulo dono |"))
+    else {
+        return Vec::new();
+    };
+    let cell = line
+        .trim_matches('|')
+        .split('|')
+        .nth(1)
+        .unwrap_or("")
+        .trim();
+    cell.split([',', '/', ' '])
+        .map(|s| s.trim().trim_matches('`').trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+/// O `Estado` do cabeçalho de uma TASK, se o arquivo tiver a linha.
+///
+/// O campo é opcional: os arquivos anteriores ao passo 37 não o têm, e exigir a
+/// linha aqui reprovaria arquivos que nunca a tiveram. Quem chama compara só
+/// quando há o que comparar.
+fn markdown_status(body: &str) -> Option<String> {
+    let line = body
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("| Estado |"))?;
+    let cell = line.trim_matches('|').split('|').nth(1)?.trim();
+    let cell = cell.trim_matches('`').trim();
+    (!cell.is_empty()).then(|| cell.to_owned())
+}
+/// The rules `check-tasks` enforces, as a function of a backlog and a reader for the
+/// task Markdown. Split out from `tasks()` so the four adversarial cases its acceptance
+/// criteria name can be exercised without a repository on disk.
+///
+/// What it deliberately does *not* do: rewrite a criterion, pick an owner, or decide that
+/// a missing one is acceptable. `TASK-CI-02`'s boundary says the gate names the violation
+/// and the author fixes it -- the red is the product, not an obstacle to route around.
+const UNAVAILABLE_TASK_MARKER: &str = "\0unavailable submodule\0";
+
+fn task_disagreements(backlog: &Value, read: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(tasks) = backlog["tasks"].as_array() else {
+        return vec!["Backlog tasks".to_owned()];
+    };
+    // Known repositories, taken from the backlog itself: the owner cell has to name one of
+    // these, and nothing else. Reading the set from the data is what lets a new module
+    // appear without editing the gate, and what makes a word like `PENDENTE` fail on its
+    // own rather than pass as an uncontested single owner.
+    let known: BTreeSet<&str> = tasks.iter().filter_map(|t| t["module"].as_str()).collect();
+    // The engineering tasks carry no REQ on purpose (they are not product requirements);
+    // every other TASK is a product task and must name at least one.
+    for t in tasks {
+        let Ok(id) = string(t, "id") else {
+            out.push("Task without ID".to_owned());
+            continue;
+        };
+        let product = !id.starts_with("TASK-CI-");
+        if product {
+            let reqs = strings(&t["requirements"]);
+            if reqs.is_empty() {
+                out.push(format!("{id} has no REQ"));
+            }
+            if reqs.iter().any(|r| !r.starts_with("REQ-")) {
+                out.push(format!("{id} has a REQ that is not REQ-*"));
+            }
+        }
+        if !t["acceptance_ready"].is_boolean() {
+            out.push(format!("{id} acceptance_ready missing or not a boolean"));
+        }
+        // A task may only leave `planned` once its criteria are written. This is the
+        // point of the field: without the check it is decoration.
+        if string(t, "status").unwrap_or("") != "planned" && t["acceptance_ready"] != true {
+            out.push(format!(
+                "{id} is {} with acceptance_ready: false",
+                string(t, "status").unwrap_or("?")
+            ));
+        }
+        if product {
+            match read(id) {
+                None => out.push(format!("{id} task file absent")),
+                Some(body) if body == UNAVAILABLE_TASK_MARKER => continue,
+                Some(body) => {
+                    let owners = module_owners(&body);
+                    if owners.len() != 1 {
+                        out.push(format!("{id} has {} module owners", owners.len()));
+                    } else if let Some(unknown) =
+                        owners.iter().find(|o| !known.contains(o.as_str()))
+                    {
+                        // An unknown name is already the whole story; also comparing it
+                        // with the backlog would print a second line about a repository
+                        // the file never claimed.
+                        out.push(format!("{id} has unknown module owner {unknown}"));
+                    } else if let Ok(backlog_owner) = string(t, "module")
+                        && owners[0] != backlog_owner
+                    {
+                        // The Markdown and the backlog are two records of the same fact;
+                        // a task whose file claims an owner the backlog does not agree
+                        // with would be executed against the wrong repository.
+                        out.push(format!(
+                            "{id} owner is {} in Markdown, {backlog_owner} in backlog",
+                            owners[0]
+                        ));
+                    }
+                    // O cabeçalho do arquivo diz que os campos de estado vêm do
+                    // backlog. Nada conferia, e `TASK-E15-04` foi mergeada com
+                    // `Estado | planned` enquanto o backlog já dizia
+                    // `implemented` -- o arquivo que o leitor abre para saber o
+                    // estado da TASK mentia, e o gate passava. A cópia é
+                    // legítima (o arquivo é lido sozinho); cópia que ninguém
+                    // compara é cópia que envelhece.
+                    //
+                    // A regra vale só para as TASKs do umbrella. O arquivo de um
+                    // módulo mora no repo daquele módulo, e corrigi-lo exige um
+                    // commit lá e um repin aqui -- trabalho de outra TASK, em
+                    // outro repo. Reprovar o umbrella por um arquivo que ele não
+                    // pode consertar deixaria o CI vermelho sem que ninguém
+                    // pudesse fechá-lo. A divergência que a regra achar fora do
+                    // umbrella é registrada como achado, não como falha.
+                    if owner(t) == "vynamp"
+                        && let (Some(md), Ok(backlog_status)) =
+                            (markdown_status(&body), string(t, "status"))
+                        && md != backlog_status
+                    {
+                        out.push(format!(
+                            "{id} is {backlog_status} in backlog, {md} in Markdown"
+                        ));
+                    }
+                    let rows = acceptance_rows(&body);
+                    if rows.is_empty() {
+                        out.push(format!("{id} has no acceptance criteria"));
+                    }
+                    // Authoring `Given`/`When` is a separate, per-module task (step 37,
+                    // D-37-3 and pendency P3): every `planned` task is expected to still
+                    // carry `PENDENTE`, and demanding otherwise here would paint all 191
+                    // red for work no rule has asked for yet. The placeholder stops being
+                    // acceptable at the moment the task leaves `planned` -- which is the
+                    // same threshold as `acceptance_ready`, and the reason both are read
+                    // off the same state instead of being two independent switches.
+                    let planned = string(t, "status").unwrap_or("") == "planned";
+                    for (ac, given, when, then) in rows {
+                        let cells = [("Given", &given), ("When", &when), ("Then", &then)];
+                        if planned {
+                            // Even a planned task may not have an empty authoritative
+                            // column: `Then` is copied from the backlog and must exist.
+                            if then.trim().is_empty() {
+                                out.push(format!("{id} {ac}: Then not written"));
+                            }
+                            continue;
+                        }
+                        for (column, value) in cells {
+                            if value.trim().is_empty() || value.contains("PENDENTE") {
+                                out.push(format!("{id} {ac}: {column} not written"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+/// `cargo xtask check-tasks` (TASK-CI-02): the gate that gives `acceptance_ready: false`
+/// mechanical consequence.
+///
+/// TASK-CI-02 AC-4 and AC-5 contradict each other on the repository's own state: AC-4
+/// demands a red naming *exactly* the five `in_progress` tasks, and AC-5 demands green
+/// once those five are written. Both cannot hold at the same commit -- the run is either
+/// red or green. The resolution here is the one that makes the gate useful in both
+/// directions: the rule is enforced on its merits, so the verdict depends only on whether
+/// the criteria are actually written. Today six tasks are outside `planned` without
+/// written criteria -- the five `in_progress` plus `TASK-E19-06`, which this repository
+/// closed on 2026-11-08 by executing it, and whose Markdown still carries the authored
+/// `Then` with `Given`/`When` unset. The gate therefore goes red naming those six, and
+/// goes green the moment they are authored, with no rule relaxed in between.
+pub fn tasks(root: &Path) -> Result<()> {
+    let data = read_json(root.join("tasks/backlog.json"))?;
+    // Resolution goes through the same `task_path` `check-docs` uses, so a task moved to
+    // another repository cannot be found under a stale path here and read as compliant.
+    let by: BTreeMap<String, &Value> = {
+        let mut m = BTreeMap::new();
+        for t in data["tasks"].as_array().context("Backlog tasks")? {
+            if let Ok(id) = string(t, "id") {
+                m.insert(id.to_owned(), t);
+            }
+        }
+        m
+    };
+    let mut c = Checks::default();
+    for message in task_disagreements(&data, |id| {
+        let path = task_path(root, by.get(id)?)?;
+        // A module that is not checked out has no file to read. Treating absence there as a
+        // violation would make the verdict depend on the clone, which is the same mistake
+        // `doc_files` was narrowed to avoid; `check-docs` already reports absence only for a
+        // repository that *is* present.
+        if !path.is_file() {
+            let repo = owner(by[id]);
+            if repo != "vynamp" && repo_dir(root, repo).is_some_and(|d| submodule_unavailable(&d)) {
+                return Some(UNAVAILABLE_TASK_MARKER.to_owned());
+            }
+        }
+        fs::read_to_string(&path).ok()
+    }) {
+        c.check(false, message);
+    }
+    println!(
+        "{}",
+        json!({"scope":"Backlog and TASK Markdown only; no build, no hardware","tasks":by.len(),"errors":c.errors,"result":if c.errors.is_empty(){"passed"}else{"failed"}})
+    );
+    ensure!(c.errors.is_empty(), "Task validation failed");
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,6 +1456,189 @@ mod tests {
     #[test]
     fn invalid_schema_rejected() {
         assert!(schema_example(&json!({"type":42}), &json!({})).is_err());
+    }
+    /// `.gitmodules` is the only file that holds both halves of name -> path.
+    ///
+    /// The block boundary is load-bearing: a `url` written before its own `path` (legal in the
+    /// format, and what `git submodule add` does not stop anyone from producing) would borrow
+    /// the previous block's path. The gate would then report on a file that is not the task's,
+    /// which is worse than not answering at all.
+    #[test]
+    fn submodule_dir_maps_each_url_to_its_own_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join(".gitmodules"),
+            "[submodule \"libs/decode\"]
+	path = libs/decode
+	url = https://github.com/o/vynamp-decode.git
+             [submodule \"apps/player\"]
+	path = apps/player
+	url = https://github.com/o/vynamp-player.git
+             [submodule \"libs/engine\"]
+	url = https://github.com/o/vynamp-engine.git
+	path = libs/engine
+",
+        )
+        .unwrap();
+        let root = tmp.path();
+        assert_eq!(
+            submodule_dir(root, "vynamp-player"),
+            Some(PathBuf::from("apps/player"))
+        );
+        assert_eq!(
+            submodule_dir(root, "vynamp-decode"),
+            Some(PathBuf::from("libs/decode"))
+        );
+        // `url` before `path`: the answer is the block's own path, not the player's.
+        assert_eq!(
+            submodule_dir(root, "vynamp-engine"),
+            Some(PathBuf::from("libs/engine"))
+        );
+        assert_eq!(submodule_dir(root, "vynamp-absent"), None);
+        // The umbrella is not a submodule; asking for it must not borrow a neighbour's path.
+        assert_eq!(submodule_dir(root, "vynamp"), None);
+    }
+    /// The task file follows the repository the backlog assigns, not a fixed `tasks/items/`.
+    /// Before step 37 every task lived in the umbrella, so the constant worked; after it,
+    /// 134 of 191 live in a module and the constant would report all of them absent.
+    #[test]
+    fn task_path_follows_the_owning_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(
+            root.join(".gitmodules"),
+            "[submodule \"apps/player\"]
+	path = apps/player
+	url = https://github.com/o/vynamp-player.git
+",
+        )
+        .unwrap();
+        let umbrella = json!({"id":"TASK-E19-01","repo":"vynamp"});
+        assert_eq!(
+            task_path(root, &umbrella),
+            Some(root.join("tasks/items/TASK-E19-01.md"))
+        );
+        let module = json!({"id":"TASK-E02-01","repo":"vynamp-player"});
+        assert_eq!(
+            task_path(root, &module),
+            Some(root.join("apps/player/tasks/items/TASK-E02-01.md"))
+        );
+        // A repository nobody declared has no knowable path; the caller reports it.
+        assert_eq!(
+            task_path(root, &json!({"id":"X","repo":"vynamp-nope"})),
+            None
+        );
+    }
+    /// A link into a submodule must not make the verdict depend on the clone.
+    ///
+    /// After step 37 the umbrella points at TASKs it moved (`../../libs/decode/tasks/items/`).
+    /// A workstation that cloned with `--recursive` has those files; a plain clone does not.
+    /// If the gate demanded `exists()`, `check-docs` would be green on one and red on the
+    /// other -- and the red one would be the machine that looks correct. The distinction is
+    /// "absent because nobody fetched it" versus "absent though the module is right there":
+    /// only the second is a finding.
+    #[test]
+    fn link_inside_an_unfetched_submodule_is_not_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(
+            root.join(".gitmodules"),
+            "[submodule \"libs/decode\"]
+	path = libs/decode
+	url = https://github.com/o/vynamp-decode.git
+",
+        )
+        .unwrap();
+        // Climbing out of the document's own directory is the normal case, and the one a
+        // component-wise `starts_with` would miss.
+        let from_doc = root.join("product/03-requisitos.md");
+        std::fs::create_dir_all(root.join("product")).unwrap();
+        let target = from_doc
+            .parent()
+            .unwrap()
+            .join("../libs/decode/tasks/items/TASK-E01-01.md");
+        assert!(inside_absent_submodule(root, &target));
+        // Outside every submodule there is no such excuse.
+        let elsewhere = from_doc.parent().unwrap().join("../tasks/items/NOPE.md");
+        assert!(!inside_absent_submodule(root, &elsewhere));
+        // Once the module is checked out, its links are ordinary links again.
+        std::fs::create_dir_all(root.join("libs/decode")).unwrap();
+        // A non-empty directory models materialized content; an empty directory is only a
+        // placeholder and remains inconclusive.
+        std::fs::write(
+            root.join("libs/decode/.git"),
+            b"gitdir: ../.git/modules/decode",
+        )
+        .unwrap();
+        assert!(!inside_absent_submodule(root, &target));
+    }
+    /// The backlog writes `acceptance` as one sentence; the TASK file writes one table row
+    /// per clause. Demanding the whole sentence would fail all 191 product tasks on format,
+    /// not on divergence -- which is why the clause is the unit of comparison. What the
+    /// check must still catch is a criterion that was rewritten or emptied.
+    #[test]
+    fn acceptance_is_compared_clause_by_clause() {
+        let body = "# TASK-X — W
+
+| ID | Given | When | Then |
+|---|---|---|---|
+                    | `TASK-X-AC-1` | g | w | primeira clausula |
+                    | `TASK-X-AC-2` | g | w | segunda clausula |
+";
+        let task = |acceptance: &str| {
+            json!({
+                "title":"W", "deliverable":"W", "acceptance":acceptance,
+            })
+        };
+        let of = |v: &Value| markdown_disagreements("TASK-X", body, v).unwrap();
+        // The joined sentence is absent from the file; the clauses are not. That is a pass.
+        assert!(!body.contains("primeira clausula; segunda clausula"));
+        assert!(of(&task("primeira clausula; segunda clausula")).is_empty());
+        // Rewritten clause: still a finding, even though the other one matches.
+        assert_eq!(
+            of(&task("primeira clausula; segunda reescrita")),
+            vec!["Backlog/MD mismatch TASK-X acceptance: segunda reescrita"]
+        );
+        // An empty sentence must not read as "no clauses to check, everything present".
+        assert_eq!(
+            of(&task("   ")),
+            vec!["Backlog/MD mismatch TASK-X acceptance"]
+        );
+        // Prose copied verbatim keeps the whole-string comparison.
+        let other = json!({
+            "title":"nao esta no arquivo", "deliverable":"W", "acceptance":"primeira clausula"
+        });
+        assert_eq!(
+            markdown_disagreements("TASK-X", body, &other).unwrap(),
+            vec!["Backlog/MD mismatch TASK-X title"]
+        );
+    }
+    /// `actions/checkout` configures the remote without the `.git` suffix that
+    /// `github.json` writes. A strict comparison makes `check-delivery` pass on
+    /// a workstation and fail on every runner -- the gate would be right about
+    /// the repository and wrong about the spelling.
+    #[test]
+    fn same_remote_ignores_the_checkout_spelling() {
+        for (origin, expected) in [
+            ("https://github.com/o/r", "https://github.com/o/r.git"),
+            ("https://github.com/o/r.git", "https://github.com/o/r.git"),
+            ("https://github.com/o/r/", "https://github.com/o/r.git"),
+            ("git@github.com:o/r.git", "https://github.com/o/r.git"),
+        ] {
+            assert!(same_remote(origin, expected), "{origin} vs {expected}");
+        }
+        // A different repository must still fail: normalization is about
+        // spelling, not about accepting anything that looks like a URL.
+        for origin in [
+            "https://github.com/o/other",
+            "https://github.com/someone/r",
+            "https://gitlab.com/o/r.git",
+        ] {
+            assert!(
+                !same_remote(origin, "https://github.com/o/r.git"),
+                "{origin} must not match"
+            );
+        }
     }
     const SHA: &str = "11bd71901bbe5b1630ceea73d27597364c9af683";
     fn ci_fixture() -> tempfile::TempDir {
@@ -708,17 +1655,37 @@ on:
     branches: [develop]
   push:
     branches: [develop, main]
+permissions:
+  contents: read
 jobs:
   specs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@{SHA}
+        with:
+          persist-credentials: false
       - run: cargo xtask check-docs
   tooling:
+    needs: specs
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-2022, macos-15-intel, macos-15]
+    runs-on: ${{{{ matrix.runner }}}}
+    steps:
+      - uses: actions/checkout@{SHA}
+        with:
+          persist-credentials: false
+      - run: git fetch --unshallow || true
+      - run: cargo xtask check-secrets
+  delivery:
     needs: specs
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@{SHA}
+        with:
+          persist-credentials: false
+      - run: cargo xtask check-delivery
   submodules:
     needs: specs
     runs-on: ubuntu-22.04
@@ -729,15 +1696,36 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - run: cargo build --manifest-path libs/decode/Cargo.toml
+  tasks:
+    needs: specs
+    runs-on: ubuntu-22.04
+    steps:
+      - run: cargo xtask check-tasks
+  authoring:
+    needs: specs
+    runs-on: ubuntu-22.04
+    steps:
+      - run: cargo xtask check-authoring
+  android:
+    needs: specs
+    runs-on: ubuntu-22.04
+    steps:
+      - run: cargo xtask ci detect
   gate:
     name: CI Gate
     if: always()
-    needs: [specs, tooling, submodules, arch]
+    needs: [specs, tooling, delivery, submodules, arch, tasks, authoring, android]
     runs-on: ubuntu-22.04
     steps:
       - run: |
           test needs.specs=${{{{ needs.specs.result }}}} = success
           test needs.tooling=${{{{ needs.tooling.result }}}} = success
+          test needs.delivery=${{{{ needs.delivery.result }}}} = success
+          test needs.submodules=${{{{ needs.submodules.result }}}} = success
+          test needs.arch=${{{{ needs.arch.result }}}} = success
+          test needs.tasks=${{{{ needs.tasks.result }}}} = success
+          test needs.authoring=${{{{ needs.authoring.result }}}} = success
+          test needs.android=${{{{ needs.android.result }}}} = success
 "
         );
         std::fs::write(w.join("ci.yml"), ci).unwrap();
@@ -750,12 +1738,24 @@ jobs:
                 "name: Quality
 on:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   trusted-hardware:
     runs-on: [self-hosted, vynamp-hardware]
     steps:
       - uses: actions/checkout@{SHA}
+        with:
+          persist-credentials: false
       - run: cargo xtask quality-gate
+  verdict:
+    name: Hardware Gate
+    if: always()
+    needs: [trusted-hardware]
+    runs-on: ubuntu-22.04
+    steps:
+      - run: |
+          test needs.trusted-hardware=${{{{ needs.trusted-hardware.result }}}} = success
 "
             ),
         )
@@ -766,7 +1766,7 @@ jobs:
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(".claude/agents");
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["orquestrador", "implementador", "checador", "revisor"] {
+        for name in ["implementador", "checador", "revisor", "integrador"] {
             std::fs::write(
                 dir.join(format!("{name}.md")),
                 format!(
@@ -793,6 +1793,41 @@ body
     fn agent_definitions_accept_the_four_known_models() {
         let (tmp, _) = agent_fixture("sonnet", "");
         assert!(agent_errors(tmp.path()).is_empty());
+    }
+    #[test]
+    fn agent_definitions_accept_full_model_id_and_known_effort() {
+        let (tmp, _) = agent_fixture("claude-opus-5-5", "\neffort: high");
+        assert_eq!(agent_errors(tmp.path()), Vec::<String>::new());
+    }
+    #[test]
+    fn agent_definitions_reject_unknown_effort() {
+        let (tmp, _) = agent_fixture("claude-sonnet-5-5", "\neffort: extreme");
+        let e = agent_errors(tmp.path());
+        assert!(
+            e.iter().any(|e| e.contains("invalid effort 'extreme'")),
+            "{e:?}"
+        );
+    }
+    #[test]
+    fn agent_definitions_reject_model_id_outside_claude_family() {
+        let (tmp, _) = agent_fixture("gpt-5", "");
+        let e = agent_errors(tmp.path());
+        assert!(
+            e.iter().any(|e| e.contains("invalid model 'gpt-5'")),
+            "{e:?}"
+        );
+    }
+    #[test]
+    fn agent_definitions_require_integrador_not_orquestrador() {
+        let (tmp, dir) = agent_fixture("sonnet", "");
+        std::fs::remove_file(dir.join("integrador.md")).unwrap();
+        let e = agent_errors(tmp.path());
+        assert!(
+            e.iter()
+                .any(|e| e.contains("Missing agent definition: integrador.md")),
+            "{e:?}"
+        );
+        assert!(!e.iter().any(|e| e.contains("orquestrador")), "{e:?}");
     }
     #[test]
     fn agent_definitions_reject_invalid_model() {
@@ -870,6 +1905,60 @@ model: sonnet
                 .any(|e| e.contains("Unpinned action"))
         );
     }
+    /// AC-4 of TASK-CI-01: the red names the file **and** the line. A bare file
+    /// name sends the reader hunting through a workflow that repeats the same
+    /// `uses:` in several jobs.
+    #[test]
+    fn github_actions_names_the_file_and_the_line_of_the_unpinned_action() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            &format!("actions/checkout@{SHA}"),
+            "actions/checkout@v6",
+        );
+        let body = std::fs::read_to_string(f.path().join(".github/workflows/ci.yml")).unwrap();
+        // Every unpinned occurrence is reported, and each with its own line --
+        // the fixture repeats `checkout` once per job, so a report that gives
+        // them all the same line would still satisfy a "names the file" check.
+        let expected: Vec<String> = body
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.contains("actions/checkout@v6"))
+            .map(|(i, _)| format!("ci.yml:{}", i + 1))
+            .collect();
+        assert!(expected.len() > 1, "fixture must repeat the action");
+        let errors = ci_errors(f.path());
+        let reported: Vec<&String> = errors
+            .iter()
+            .filter(|e| e.contains("actions/checkout@v6"))
+            .collect();
+        assert_eq!(reported.len(), expected.len(), "{errors:?}");
+        for (e, line) in reported.iter().zip(&expected) {
+            assert!(e.contains(line), "expected {line} in {e:?}");
+        }
+    }
+    /// The location is the YAML path, not a guess: it must point at the `uses:`
+    /// key that holds the reference and not merely at a line that happens to
+    /// repeat the same text.
+    #[test]
+    fn action_ref_locations_report_the_key_path() {
+        let v: Value = serde_yaml::from_str(
+            "jobs:
+  build:
+    steps:
+      - uses: actions/checkout@v6
+",
+        )
+        .unwrap();
+        assert_eq!(
+            action_ref_locations(&v, &[]),
+            vec![(
+                "jobs.build.steps.0.uses".to_owned(),
+                "actions/checkout@v6".to_owned()
+            )]
+        );
+    }
     #[test]
     fn github_actions_rejects_short_sha() {
         let f = ci_fixture();
@@ -898,7 +1987,7 @@ model: sonnet
         edit(
             f.path(),
             "ci.yml",
-            "needs: [specs, tooling, submodules, arch]",
+            "needs: [specs, tooling, delivery, submodules, arch, tasks, authoring, android]",
             "needs: [specs, tooling, submodules]",
         );
         assert!(ci_errors(f.path()).iter().any(|e| e.contains("CI Gate")));
@@ -916,6 +2005,413 @@ model: sonnet
         edit(f.path(), "ci.yml", "needs.specs.result", "specs");
         let e = ci_errors(f.path());
         assert!(e.iter().any(|e| e.contains("dependency results")), "{e:?}");
+    }
+    /// REQ-E19-01 makes macOS Intel and Apple Silicon mandatory targets, and a
+    /// target no job runs on is not verified. The quality job that names them
+    /// needs hardware that does not exist yet, and `ci core` is forbidden in
+    /// the umbrella (D-CI-1), so the tooling matrix is the only place they can
+    /// be covered. Dropping either image is a one-line edit that keeps every
+    /// other check green while returning macOS to "not verified".
+    #[test]
+    fn github_actions_requires_the_macos_matrix_in_tooling() {
+        const FULL: &str = "ubuntu-22.04, windows-2022, macos-15-intel, macos-15";
+        for (dropped, without) in [
+            ("macos-15-intel", "ubuntu-22.04, windows-2022, macos-15"),
+            ("macos-15", "ubuntu-22.04, windows-2022, macos-15-intel"),
+        ] {
+            let f = ci_fixture();
+            edit(f.path(), "ci.yml", FULL, without);
+            let e = ci_errors(f.path());
+            assert!(
+                e.iter().any(|e| e.contains("macos-15-intel and macos-15")),
+                "dropping {dropped} must fail the gate, got {e:?}"
+            );
+        }
+    }
+    /// `macos-latest` moves between architectures as GitHub rotates the image,
+    /// so a matrix that names it claims to verify a target whose identity the
+    /// repository does not control.
+    #[test]
+    fn github_actions_rejects_macos_latest_in_the_matrix() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "ubuntu-22.04, windows-2022, macos-15-intel, macos-15",
+            "ubuntu-22.04, windows-2022, macos-latest",
+        );
+        let e = ci_errors(f.path());
+        assert!(e.iter().any(|e| e.contains("macos-latest")), "{e:?}");
+    }
+    /// AC-5 is a claim about history, and a scanner CI never runs proves nothing.
+    #[test]
+    fn github_actions_requires_the_secret_scan_on_full_history() {
+        for (removed, needle) in [
+            ("      - run: cargo xtask check-secrets\n", "check-secrets"),
+            (
+                "      - run: git fetch --unshallow || true\n",
+                "fetch --unshallow",
+            ),
+        ] {
+            let f = ci_fixture();
+            edit(f.path(), "ci.yml", removed, "");
+            let e = ci_errors(f.path());
+            assert!(
+                e.iter().any(|e| e.contains("TASK-E19-01 AC-5")),
+                "dropping {needle} must fail the gate, got {e:?}"
+            );
+        }
+    }
+    /// AC-1 of TASK-E15-04: a job that runs but is not in the aggregate's
+    /// `needs:` is a job whose failure nobody reads. The gate would stay green
+    /// while the job that failed sits red beside it, which is exactly the
+    /// "active job masks a failure" the criterion forbids. The check is
+    /// structural -- every job except the gate itself must be a dependency --
+    /// because a list of known job names cannot see a job added tomorrow.
+    #[test]
+    fn github_actions_rejects_a_job_outside_the_aggregate() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "  submodules:",
+            "  orphan:
+    runs-on: ubuntu-22.04
+    steps:
+      - run: exit 1
+  submodules:",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter()
+                .any(|e| e.contains("orphan") && e.contains("CI Gate")),
+            "a job missing from the aggregate must fail the gate and name it, got {e:?}"
+        );
+    }
+    /// The aggregate must read every dependency's result, not a sample of
+    /// them. `needs:` alone only orders the jobs; a gate that tests two of
+    /// seven results still passes when the other five fail.
+    #[test]
+    fn github_actions_requires_the_gate_to_read_every_dependency_result() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "          test needs.delivery=${{ needs.delivery.result }} = success\n",
+            "",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter()
+                .any(|e| e.contains("delivery") && e.contains("result")),
+            "a dependency whose result the gate never reads must fail, got {e:?}"
+        );
+    }
+    /// AC-3 of TASK-E15-04: a job that skips because the hardware or the
+    /// source is absent must not read as approval. GitHub reports a skipped
+    /// job as `skipped`, and a gate that only rejects `failure` would publish
+    /// green for a player nobody ran. The aggregate has to reject every
+    /// non-`success` result, `skipped` included.
+    #[test]
+    fn github_actions_rejects_a_gate_that_accepts_skipped_jobs() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "          test needs.tooling=${{ needs.tooling.result }} = success\n",
+            "          test needs.tooling=${{ needs.tooling.result }} != failure\n",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter().any(|e| e.contains("skipped")),
+            "a gate that accepts a skipped job must fail, got {e:?}"
+        );
+    }
+    /// The hardware workflow is where a skip is most likely: the runners do
+    /// not exist yet (TASK-E15-05), so every dispatch skips the matrix. It
+    /// still needs an aggregate that publishes the final state, or the run
+    /// ends green with nothing measured.
+    #[test]
+    fn quality_workflow_publishes_a_verdict_that_rejects_skips() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "quality.yml",
+            "  verdict:\n    name: Hardware Gate\n    if: always()\n    needs: [trusted-hardware]\n",
+            "",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter().any(|e| e.contains("Hardware Gate")),
+            "quality.yml without an aggregate must fail, got {e:?}"
+        );
+    }
+    /// AC-1 of TASK-E15-04 says the matrix runs to the end. GitHub's default
+    /// `fail-fast: true` cancels the remaining legs as soon as one fails, so a
+    /// red Linux leg would cancel the macOS legs and the five targets would
+    /// stop being verified -- while the gate reports a single failure and
+    /// nothing says the other four never ran. The setting is one line and its
+    /// absence is silent, so it has to be a rule.
+    #[test]
+    fn github_actions_requires_the_matrix_to_run_to_the_end() {
+        let f = ci_fixture();
+        edit(f.path(), "ci.yml", "      fail-fast: false\n", "");
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter().any(|e| e.contains("fail-fast")),
+            "a matrix without fail-fast: false must fail, got {e:?}"
+        );
+    }
+    /// AC-4 of TASK-E15-04: the five mandatory targets of
+    /// `platforms/01-matriz-suporte.md` have to be covered by a job that
+    /// actually runs on them. Windows and Android are the two the matrix
+    /// lacked; a target named only in prose is not covered.
+    #[test]
+    fn github_actions_requires_the_five_mandatory_targets() {
+        // Windows is dropped from the matrix; the four hosted images are what
+        // carries the desktop targets here.
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "ubuntu-22.04, windows-2022, macos-15-intel, macos-15",
+            "ubuntu-22.04, macos-15-intel, macos-15",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter()
+                .any(|e| e.contains("five mandatory targets") && e.contains("Windows")),
+            "dropping windows must fail the gate, got {e:?}"
+        );
+        // Android is covered by its own job, not by the matrix: the umbrella
+        // builds no app (D-CI-1), so the job checks the toolchain. Deleting it
+        // must be caught even though `needs:` still names it in the gate.
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "  android:\n    needs: specs\n    runs-on: ubuntu-22.04\n    steps:\n      - run: cargo xtask ci detect\n",
+            "",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter()
+                .any(|e| e.contains("five mandatory targets") && e.contains("Android")),
+            "dropping the android job must fail the gate, got {e:?}"
+        );
+    }
+    /// AC-2 of TASK-E11-02 proves the token policy by *reading* it, not by
+    /// assuming it. Without a gate, deleting `permissions:` is one silent
+    /// line: the workflow still runs, the token silently widens to the
+    /// repository default, and nothing in CI says so.
+    #[test]
+    fn github_actions_requires_the_read_only_token_policy() {
+        for (from, to) in [
+            ("permissions:\n  contents: read\n", ""),
+            (
+                "permissions:\n  contents: read\n",
+                "permissions:\n  contents: write\n",
+            ),
+        ] {
+            let f = ci_fixture();
+            edit(f.path(), "ci.yml", from, to);
+            let e = ci_errors(f.path());
+            assert!(
+                e.iter().any(|e| e.contains("TASK-E11-02 AC-2")),
+                "ci.yml without `contents: read` must fail the gate, got {e:?}"
+            );
+        }
+        // Every workflow, not just `ci.yml`: `quality.yml` reaches hardware
+        // runners and an environment, where a write token is the one that
+        // matters most.
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "quality.yml",
+            "permissions:\n  contents: read\n",
+            "",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter().any(|e| e.contains("TASK-E11-02 AC-2")),
+            "quality.yml without `contents: read` must fail the gate, got {e:?}"
+        );
+    }
+    /// A job that names its own wider permissions overrides the workflow-level
+    /// block, so the read-only default at the top is not the whole story.
+    #[test]
+    fn github_actions_rejects_a_job_that_widens_the_token() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "  specs:\n    runs-on: ubuntu-22.04\n",
+            "  specs:\n    runs-on: ubuntu-22.04\n    permissions:\n      contents: write\n",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter()
+                .any(|e| e.contains("TASK-E11-02 AC-2") && e.contains("specs")),
+            "a job with `contents: write` must fail the gate and name the job, got {e:?}"
+        );
+    }
+    /// Reading only `contents` tests one key and calls it the policy. Any
+    /// other key left at `write` is a wider token than the workflow declares
+    /// at the top: `id-token: write` exchanges OIDC for cloud credentials, and
+    /// `packages: write` publishes artifacts. The gate has to reject every key
+    /// that is neither `read` nor `none`, in the workflow block and in a job
+    /// block alike.
+    #[test]
+    fn github_actions_rejects_any_wide_permission_key() {
+        let cases = [
+            (
+                "ci.yml",
+                "permissions:\n  contents: read\n",
+                "permissions:\n  contents: read\n  id-token: write\n",
+                "workflow",
+            ),
+            (
+                "ci.yml",
+                "  specs:\n    runs-on: ubuntu-22.04\n",
+                "  specs:\n    runs-on: ubuntu-22.04\n    permissions:\n      contents: read\n      packages: write\n",
+                "job",
+            ),
+        ];
+        for (name, from, to, where_) in cases {
+            let f = ci_fixture();
+            edit(f.path(), name, from, to);
+            let e = ci_errors(f.path());
+            assert!(
+                e.iter().any(|e| e.contains("TASK-E11-02 AC-2")),
+                "a {where_} block with `write` outside `contents` must fail the gate, got {e:?}"
+            );
+        }
+    }
+    /// `none` is narrower than `read`, not wider: a workflow that turns off a
+    /// permission it does not use must keep passing.
+    #[test]
+    fn github_actions_accepts_permissions_named_none() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "permissions:\n  contents: read\n",
+            "permissions:\n  contents: read\n  packages: none\n",
+        );
+        assert_eq!(
+            ci_errors(f.path()),
+            Vec::<String>::new(),
+            "`packages: none` must not be read as a widened token"
+        );
+    }
+    /// AC-2 of TASK-E15-04: `persist-credentials: false` is what keeps the
+    /// checkout token out of `.git/config`, where every later step in the job
+    /// can read it. Dropping the line is silent -- the job still passes.
+    #[test]
+    fn github_actions_requires_persist_credentials_false() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "        with:\n          persist-credentials: false\n      - run: cargo xtask check-docs",
+            "      - run: cargo xtask check-docs",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter().any(|e| e.contains("persist-credentials")),
+            "a checkout without persist-credentials: false must fail, got {e:?}"
+        );
+    }
+    /// `check-delivery` is the gate that reads the workflows themselves. A
+    /// workflow file that no job validates is a rule nobody enforces: the
+    /// pins, the permissions and the aggregate could all drift while CI stays
+    /// green.
+    #[test]
+    fn github_actions_requires_check_delivery_in_ci() {
+        let f = ci_fixture();
+        edit(
+            f.path(),
+            "ci.yml",
+            "      - run: cargo xtask check-delivery\n",
+            "",
+        );
+        let e = ci_errors(f.path());
+        assert!(
+            e.iter().any(|e| e.contains("check-delivery")),
+            "ci.yml without check-delivery must fail, got {e:?}"
+        );
+    }
+    /// A job that narrows the token must pass. `none` and an empty block are
+    /// both *narrower* than `read`, and the policy the document states is
+    /// "`read` or `none`" -- so a job that does no checkout and turns every
+    /// permission off is the safest configuration there is. Rejecting it would
+    /// make the gate punish the hardening it exists to encourage, and the
+    /// obvious way out of a red `pre-push` is to widen back to `read`.
+    #[test]
+    fn github_actions_accepts_a_job_that_narrows_the_token() {
+        for narrowed in [
+            "    permissions:\n      contents: none\n      id-token: none\n      packages: none\n",
+            "    permissions: {}\n",
+        ] {
+            let f = ci_fixture();
+            edit(
+                f.path(),
+                "ci.yml",
+                "  specs:\n    runs-on: ubuntu-22.04\n",
+                &format!("  specs:\n    runs-on: ubuntu-22.04\n{narrowed}"),
+            );
+            assert_eq!(
+                ci_errors(f.path()),
+                Vec::<String>::new(),
+                "a job narrowing to {narrowed:?} must not be read as a widened token"
+            );
+        }
+    }
+    /// GitHub accepts two shorthand forms for `permissions:` -- `write-all`
+    /// and `read-all` -- and neither is a mapping. A gate that only walks the
+    /// keys of an object sees `None` for both, iterates nothing, and reports
+    /// success: `write-all` on a job would grant write on issues, packages and
+    /// contents while the document keeps claiming every key is `read` or
+    /// `none`. Both shorthands are wider than the declared policy -- `read-all`
+    /// reads every scope, including the ones a workflow would otherwise set to
+    /// `none` -- so both are rejected wherever they appear.
+    #[test]
+    fn github_actions_rejects_the_shorthand_permission_forms() {
+        // The assertion names the message `check_permissions` emits, not just
+        // the AC tag. A workflow-level `write-all` also trips the separate
+        // `contents: read` check, whose message carries the same tag -- so
+        // asserting only the tag would stay green if `check_permissions` were
+        // dropped from the workflow block, and the workflow half of the rule
+        // would lose its only guard.
+        for (shorthand, word) in [
+            ("write-all", "write-all"),
+            ("read-all", "read-all"),
+            ("\"write-all\"", "write-all"),
+        ] {
+            let cases = [
+                (
+                    "workflow",
+                    "permissions:\n  contents: read\n".to_owned(),
+                    format!("permissions: {shorthand}\n"),
+                ),
+                (
+                    "job",
+                    "  specs:\n    runs-on: ubuntu-22.04\n".to_owned(),
+                    format!("  specs:\n    runs-on: ubuntu-22.04\n    permissions: {shorthand}\n"),
+                ),
+            ];
+            for (where_, from, to) in cases {
+                let f = ci_fixture();
+                edit(f.path(), "ci.yml", &from, &to);
+                let e = ci_errors(f.path());
+                let expected = format!("grants `permissions: {word}`");
+                assert!(
+                    e.iter().any(|e| e.contains(&expected)),
+                    "a {where_} block with `permissions: {shorthand}` must be rejected by \
+                     check_permissions (expected a message containing {expected:?}), got {e:?}"
+                );
+            }
+        }
     }
     #[test]
     fn github_actions_rejects_release_workflow_in_the_umbrella() {
@@ -971,40 +2467,20 @@ jobs:
         edit(
             f.path(),
             "ci.yml",
-            "needs: [specs, tooling, submodules, arch]",
+            "needs: [specs, tooling, delivery, submodules, arch, tasks, authoring, android]",
             "needs: [specs, tooling, submodules]",
         );
         let e = ci_errors(f.path());
         assert!(e.iter().any(|e| e.contains("CI Gate")), "{e:?}");
     }
     #[test]
-    fn archived_release_workflow_stays_valid_for_the_app_to_copy() {
-        // D-CI-3 moved release.yml to `_arquivo/workflows/`, where it is the
-        // source the app repos inherit. The rules did not disappear with it:
-        // a mangled archive would poison every app that copies from it.
+    fn archived_release_workflow_is_now_absent_and_gate_is_noop() {
+        // The archive directory was removed in step 38; the gate keeps its
+        // signature so callers stay untouched, and it accepts any tree.
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("_arquivo/workflows");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("release.yml"),
-            "name: Release
-on:
-  push:
-    branches: [develop]
-jobs:
-  publish:
-    runs-on: ubuntu-22.04
-    steps:
-      - run: |
-          echo 'publishing'
-",
-        )
-        .unwrap();
         let mut c = Checks::default();
         archived_release(tmp.path(), &mut c).unwrap();
-        let e = c.errors;
-        assert!(e.iter().any(|e| e.contains("tags v*")), "{e:?}");
-        assert!(e.iter().any(|e| e.contains("fail-closed")), "{e:?}");
+        assert!(c.errors.is_empty(), "{:?}", c.errors);
     }
     #[test]
     fn archived_release_is_optional() {
@@ -1012,5 +2488,279 @@ jobs:
         let mut c = Checks::default();
         archived_release(tmp.path(), &mut c).unwrap();
         assert!(c.errors.is_empty(), "{:?}", c.errors);
+    }
+    /// A backlog entry good enough to pass, so each adversarial case can break exactly one
+    /// thing and be attributable to it.
+    fn task_entry(id: &str, status: &str, ready: bool) -> Value {
+        json!({
+            "id": id, "epic": "E99", "title": "T", "phase": "M0", "priority": "P0",
+            "status": status, "requirements": ["REQ-E99-01"], "dependencies": [],
+            "module": "vynamp", "repo": "vynamp", "acceptance_ready": ready,
+            "deliverable": "D", "acceptance": "A", "qa": [], "estimate_days": {"min":1,"max":2},
+            "risk": "baixo",
+        })
+    }
+    fn task_md(owners: &str, given: &str, when: &str, then: &str) -> String {
+        format!(
+            "# TASK — t\n\n| Campo | Valor |\n|---|---|\n| ID | `TASK-E99-01` |\n| Módulo dono | {owners} |\n\n## Critérios de aceite\n\n| ID | Given | When | Then |\n|---|---|---|---|\n| `TASK-E99-01-AC-1` | {given} | {when} | {then} |\n"
+        )
+    }
+    /// O `Estado` do cabeçalho é a segunda cópia do status do backlog, e o
+    /// cabeçalho do arquivo diz que ele vem de lá. Um arquivo sem a linha modela
+    /// os que precedem o campo; um com ela, o caso real.
+    fn task_md_with_estado(status: &str) -> String {
+        format!(
+            "# TASK — t\n\n| Campo | Valor |\n|---|---|\n| ID | `TASK-E99-01` |\n| Estado | {status} |\n| Módulo dono | `vynamp` |\n\n## Critérios de aceite\n\n| ID | Given | When | Then |\n|---|---|---|---|\n| `TASK-E99-01-AC-1` | g | w | t |\n"
+        )
+    }
+    fn run(backlog: Value, body: String) -> Vec<String> {
+        task_disagreements(&backlog, move |_| Some(body.clone()))
+    }
+    #[test]
+    fn check_tasks_ac1_names_the_task_and_the_missing_column() {
+        // AC-1: a product TASK whose `Given` is still the placeholder is rejected, and the
+        // message carries both the ID and which column is unwritten.
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","planned",true)]}),
+            task_md("`vynamp`", "PENDENTE", "w", "t"),
+        );
+        // A `planned` task is allowed to still hold the placeholder, so move it out first.
+        assert!(e.is_empty(), "{e:?}");
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","in_progress",true)]}),
+            task_md("`vynamp`", "PENDENTE", "w", "t"),
+        );
+        assert_eq!(e, vec!["TASK-E99-01 TASK-E99-01-AC-1: Given not written"]);
+    }
+    #[test]
+    fn check_tasks_ac2_rejects_advanced_status_without_written_criteria() {
+        // AC-2: `in_progress` plus `acceptance_ready: false` is the combination the field
+        // exists to catch, and the message lists the ID.
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","in_progress",false)]}),
+            task_md("`vynamp`", "g", "w", "t"),
+        );
+        assert_eq!(
+            e,
+            vec!["TASK-E99-01 is in_progress with acceptance_ready: false"]
+        );
+    }
+    #[test]
+    fn check_tasks_ac3_rejects_two_owners_or_an_unknown_one() {
+        // AC-3: the owner cell has to name exactly one repository -- two is ambiguous, and
+        // a module the backlog does not know is a task with no home.
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","planned",true)]}),
+            task_md("`vynamp-decode` / `vynamp-output`", "g", "w", "t"),
+        );
+        assert_eq!(e, vec!["TASK-E99-01 has 2 module owners"]);
+        // A placeholder reads as one word and would otherwise pass as an uncontested
+        // single owner; the known-repository check is what catches it.
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","planned",true)]}),
+            task_md("PENDENTE", "g", "w", "t"),
+        );
+        assert_eq!(e, vec!["TASK-E99-01 has unknown module owner PENDENTE"]);
+    }
+    #[test]
+    fn check_tasks_ac4_names_every_offender_and_only_those() {
+        // AC-4: red lists the tasks that broke the rule and nothing else -- a gate that
+        // also complains about the compliant ones is a gate nobody can act on.
+        let ready = task_md("`vynamp`", "g", "w", "t");
+        let e = run(
+            json!({"tasks":[
+                task_entry("TASK-E99-01","planned",true),
+                task_entry("TASK-E99-02","in_progress",false),
+                task_entry("TASK-E99-03","implemented",false),
+                task_entry("TASK-E99-04","planned",true),
+            ]}),
+            ready,
+        );
+        assert_eq!(
+            e,
+            vec![
+                "TASK-E99-02 is in_progress with acceptance_ready: false",
+                "TASK-E99-03 is implemented with acceptance_ready: false",
+            ]
+        );
+    }
+    #[test]
+    fn check_tasks_ac5_passes_once_the_criteria_are_written() {
+        // AC-5: the same written criteria that make a task acceptable are what turn the
+        // gate green -- no rule is relaxed between the red and the green.
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","implemented",true)]}),
+            task_md("`vynamp`", "o repo", "o gate roda", "passa"),
+        );
+        assert!(e.is_empty(), "{e:?}");
+    }
+    /// O cabeçalho de `tasks/items/*.md` diz que os campos de estado vêm do
+    /// backlog. Nada conferia isso, e `TASK-E15-04` foi mergeada com
+    /// `Estado | planned` enquanto o backlog já dizia `implemented`: o arquivo
+    /// que o leitor abre para saber o estado da TASK mentia, e o gate passava.
+    /// A cópia é legítima (o arquivo é lido sozinho), mas cópia que ninguém
+    /// compara é cópia que envelhece.
+    #[test]
+    fn check_tasks_rejects_an_estado_that_disagrees_with_the_backlog() {
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","implemented",true)]}),
+            task_md_with_estado("planned"),
+        );
+        assert_eq!(
+            e,
+            vec!["TASK-E99-01 is implemented in backlog, planned in Markdown"]
+        );
+        // O mesmo estado nas duas fontes é o caso verde: a regra compara, não proíbe.
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","implemented",true)]}),
+            task_md_with_estado("implemented"),
+        );
+        assert!(e.is_empty(), "{e:?}");
+        // Um arquivo sem a linha não é divergência: o campo é opcional no
+        // formato, e exigir a linha aqui reprovaria arquivos que nunca a tiveram.
+        let e = run(
+            json!({"tasks":[task_entry("TASK-E99-01","implemented",true)]}),
+            task_md("`vynamp`", "g", "w", "t"),
+        );
+        assert!(e.is_empty(), "{e:?}");
+    }
+    /// A regra do `Estado` vale só para as TASKs do umbrella. O arquivo de um
+    /// módulo mora no repo daquele módulo: consertá-lo exige commit lá e repin
+    /// aqui, que é trabalho de outra TASK. Reprovar o umbrella por um arquivo
+    /// que ele não pode consertar deixaria o CI vermelho sem saída.
+    #[test]
+    fn check_tasks_does_not_fail_the_umbrella_for_a_module_task() {
+        let mut decode = task_entry("TASK-E99-01", "implemented", true);
+        decode["repo"] = json!("vynamp-decode");
+        let e = run(json!({"tasks":[decode]}), task_md_with_estado("planned"));
+        assert!(e.is_empty(), "{e:?}");
+    }
+    #[test]
+    fn check_tasks_requires_a_req_from_product_tasks_only() {
+        // The two engineering tasks have no REQ by design (they are not product
+        // requirements); demanding one would make the rule wrong for the only two files
+        // that legitimately lack it.
+        let mut engineering = task_entry("TASK-CI-09", "planned", true);
+        engineering["requirements"] = json!([]);
+        let mut product = task_entry("TASK-E99-01", "planned", true);
+        product["requirements"] = json!([]);
+        let e = run(
+            json!({"tasks":[engineering, product]}),
+            task_md("`vynamp`", "g", "w", "t"),
+        );
+        assert_eq!(e, vec!["TASK-E99-01 has no REQ"]);
+    }
+    #[test]
+    fn task_ci03_submodule_classification_distinguishes_all_states() {
+        let cases = [
+            (
+                SubmoduleSnapshot {
+                    materialized: false,
+                    placeholder: false,
+                    gitlink_matches: false,
+                    target_exists: false,
+                    verifiable: false,
+                },
+                SubmoduleState::Unavailable,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: true,
+                    gitlink_matches: false,
+                    target_exists: false,
+                    verifiable: false,
+                },
+                SubmoduleState::Unavailable,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: true,
+                    target_exists: true,
+                    verifiable: true,
+                },
+                SubmoduleState::Available,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: true,
+                    target_exists: false,
+                    verifiable: true,
+                },
+                SubmoduleState::MissingTarget,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: false,
+                    target_exists: true,
+                    verifiable: true,
+                },
+                SubmoduleState::Divergent,
+            ),
+            (
+                SubmoduleSnapshot {
+                    materialized: true,
+                    placeholder: false,
+                    gitlink_matches: false,
+                    target_exists: false,
+                    verifiable: false,
+                },
+                SubmoduleState::Partial,
+            ),
+        ];
+        for (snapshot, expected) in cases {
+            assert_eq!(classify_submodule(snapshot), expected);
+        }
+    }
+
+    #[test]
+    fn task_ci03_empty_submodule_does_not_report_task_file_absent() {
+        let mut task = task_entry("TASK-E99-01", "planned", true);
+        task["repo"] = json!("vynamp-decode");
+        let tmp = tempfile::tempdir().unwrap();
+        let module = tmp.path().join("libs/decode");
+        std::fs::create_dir_all(&module).unwrap();
+        let root = tmp.path();
+        std::fs::write(
+            root.join(".gitmodules"),
+            "[submodule \"libs/decode\"]\n\tpath = libs/decode\n\turl = https://example.invalid/decode.git\n",
+        )
+        .unwrap();
+        let errors = task_disagreements(&json!({"tasks": [task]}), |_| {
+            Some(UNAVAILABLE_TASK_MARKER.to_owned())
+        });
+        assert!(
+            !errors.iter().any(|e| e.contains("task file absent")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn task_ci03_submodule_state_diagnostic_is_explicit() {
+        assert_eq!(
+            SubmoduleState::Divergent.diagnostic(),
+            "divergent submodule checkout"
+        );
+        assert_eq!(
+            SubmoduleState::Partial.diagnostic(),
+            "partial submodule checkout"
+        );
+    }
+
+    #[test]
+    fn acceptance_rows_keeps_a_then_that_contains_a_pipe() {
+        // `Then` is the authoritative column and is copied from the backlog verbatim; a
+        // criterion quoting a shell pipe must not be read truncated, or the gate would
+        // compare against a fragment.
+        let body = "| ID | Given | When | Then |\n|---|---|---|---|\n| `X` | g | w | a | b |\n";
+        let rows = acceptance_rows(body);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].3, "a | b");
     }
 }

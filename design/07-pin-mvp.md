@@ -1,6 +1,6 @@
 # Referência do MVP web para a UI nativa
 
-Versão: 0.8.0 · Data: 2026-11-03 · Estado: referência atual rev.38 em `vynamp-mvp-reference@0d9860b901510021bcca4c31a25014373ea7c452`; TASK-E02-11 integrada (PR #23, feita sobre a rev.37, histórico); TASK-E02-12..16 planejadas e apontadas para a rev.38.
+Versão: 0.8.0 · Data: 2026-11-22 · Estado: referência atual rev.38 em `vynamp-mvp-reference@0d9860b901510021bcca4c31a25014373ea7c452`; TASK-E02-11 integrada (PR #23, rev.37 histórica); TASK-E02-12 reservada; TASK-E02-13..16 planejadas e apontadas para a rev.38.
 
 Base: [visual](01-sistema-visual.md), [layouts](02-layouts.md), [marca](04-marca.md), [painel DSP](06-painel-dsp.md), [estratégia de QA](../quality/01-estrategia-testes.md) (QA-034).
 
@@ -14,7 +14,7 @@ Só fica fora o que é intrínseco ao navegador (motor DOM/CSS, a API Web Audio 
 
 | Item | Valor |
 |---|---|
-| Repositório | https://github.com/jimmykedlyn/vynamp-mvp-reference (privado), branch `main` |
+| Repositório | https://github.com/jimmykedlyn/vynamp-mvp-reference (público desde 2026-11-08), branch `main` |
 | Pin | `vynamp-mvp-reference@0d9860b901510021bcca4c31a25014373ea7c452` |
 | Congelamento | rev.38 congelada no commit `0a6342c` ("Freeze MVP rev.38: all 16 meters selectable"); `0d9860b` ("Make mvp/ the only, editable copy of the MVP") é o pin |
 | Fonte | `mvp/`: 203 arquivos, 2.118.012 bytes (~2,1 MB) |
@@ -27,6 +27,8 @@ Só fica fora o que é intrínseco ao navegador (motor DOM/CSS, a API Web Audio 
 
 Ferramenta de pin: no pin `0d9860b`, `tools/package.cjs` e o README de `vynamp-mvp-reference` ainda copiavam `out/` para `assets/reference/mvp/` e escreviam `SOURCE.json`. Isso foi removido em `vynamp-mvp-reference@741316f` (PR #1), que troca `package.cjs` por `tools/pin.cjs` (`npm run pin -- <commit>`): lê os blobs do commit e imprime os valores desta tabela. `mvp/` e `out/` não mudaram, então o pin do conteúdo continua `0d9860b`. Este repositório não aceita o pacote antigo.
 
+O fixo que este repositório carrega (gitlink do submódulo) avançou para `e689d90`, o merge do PR #3, que trouxe o CI do MVP: `serve` e `verify` encadeados num `windows-2022`, o host cuja família de fontes congelou `out/`. O commit de conteúdo não mudou — `mvp/` continua `f00f766…` e os dois tree ids são os mesmos —, porque o que mudou foram `tools/`, `.github/` e o README. É por isso que a tabela acima segue citando `0d9860b`: ela registra o pin do **conteúdo** da referência, e o gitlink registra a ferramenta que o extrai.
+
 A ferramenta roda num navegador real porque a fonte é web. Ela não entra no produto nem no build Rust.
 
 ## 3. Pacote de referência
@@ -38,7 +40,7 @@ Nenhum arquivo do MVP fica neste repositório. O pacote é gerado e mantido em `
 | `out/themes/themes.json` | 12 temas (chaves `generator`, `themes`, `unsetVars`): tokens de origem, todas as custom properties `--*` resolvidas, `colorScheme`, raio, medidor padrão, estilos de `body` e atributos de `<html>`; `unsetVars` lista as variáveis referenciadas que `:root` não define, com fallback do código e origem (CSS de elemento ou script), cujo valor por estado vem do dump de TASK-E02-12 | TASK-E02-02 (loader de temas) |
 | `out/svg/icons/` | 91 ícones standalone (grade 24×24, traço 1,5, `currentColor`), 9 aliases, 4 ícones CSS, `icons.json` e `usage.json` (uso por tela) | TASK-E02-02, E02-03 |
 | `out/svg/meters/<16 diretórios>/` e `out/svg/meters/dynamic.json` | 16 medidores: SVG fonte, metadados (tipo, canais, escala dB/ângulo, pivôs, temas que o citam, selecionável) e atributos dinâmicos. Na rev.38 os 16 são selecionáveis e montados | TASK-E02-07, E02-13 |
-| `out/svg/rendered/` | Cada SVG distinto que a UI desenha, serializado standalone com estilos computados embutidos, e o índice de estados onde aparece; inclui `click-failures.json` | TASK-E02-12, E02-16 |
+| `out/svg/rendered/` | Cada SVG distinto que a UI desenha, serializado standalone com estilos computados embutidos, e o índice de estados onde aparece; inclui `click-failures.json` (3 cliques que estouraram timeout) | TASK-E02-12, E02-16 |
 | `out/check/report.json` (`out/check/diff/` e `out/check/resvg/` são saídas locais do svgcheck, não versionadas) | Comparação resvg × Chrome de cada SVG (substitui o antigo `svg-check.json`) | QA-034 |
 
 A reextração é verificada por `npm run verify`, que extrai de novo para um diretório temporário e compara byte a byte com `out/` (rev.38: 499 arquivos, 0 diferem); cliques que expiram ficam em `out/svg/rendered/click-failures.json`, para que uma diferença de cobertura apareça na comparação.
@@ -49,12 +51,12 @@ Regras de serialização: atributos animados por script são gravados em repouso
 
 | Fase | Tarefa | Entrega |
 |---|---|---|
-| 0–1 | [TASK-E02-11](../tasks/items/TASK-E02-11.md) | Congelamento, SVGs, ícones, medidores e temas (integrada, histórico: feita sobre a rev.37; a rev.38 é a fonte atual) |
-| 2 | [TASK-E02-12](../tasks/items/TASK-E02-12.md) | Capturas por estado, dump de geometria/estilo, fontes efetivas e estratégia de fontes |
-| 3 | [TASK-E02-13](../tasks/items/TASK-E02-13.md) | Transições, séries rAF sob sinais determinísticos, balística de medidores, ondas |
-| 4 | [TASK-E02-14](../tasks/items/TASK-E02-14.md) | Roteiros de interação e esquema de preferências |
-| 5 | [TASK-E02-15](../tasks/items/TASK-E02-15.md) | Mapa de lacunas web→nativo por plataforma |
-| 6 | [TASK-E02-16](../tasks/items/TASK-E02-16.md) | Harness egui_kittest, executado só localmente na máquina do mantenedor, com o clone de `vynamp-mvp-reference` no SHA fixado; o CI Gate o marca como não executado |
+| 0–1 | [TASK-E02-11](../apps/player/tasks/items/TASK-E02-11.md) | Congelamento, SVGs, ícones, medidores e temas (integrada, histórico: feita sobre a rev.37; a rev.38 é a fonte atual) |
+| 2 | [TASK-E02-12](../apps/player/tasks/items/TASK-E02-12.md) | Capturas por estado, dump de geometria/estilo, fontes efetivas e estratégia de fontes |
+| 3 | [TASK-E02-13](../apps/player/tasks/items/TASK-E02-13.md) | Transições, séries rAF sob sinais determinísticos, balística de medidores, ondas |
+| 4 | [TASK-E02-14](../apps/player/tasks/items/TASK-E02-14.md) | Roteiros de interação e esquema de preferências |
+| 5 | [TASK-E02-15](../apps/player/tasks/items/TASK-E02-15.md) | Mapa de lacunas web→nativo por plataforma |
+| 6 | [TASK-E02-16](../apps/player/tasks/items/TASK-E02-16.md) | Harness egui_kittest, executado só localmente na máquina do mantenedor, com o clone de `vynamp-mvp-reference` no SHA fixado; o CI Gate o marca como não executado |
 
 ## 5. Tolerância de SVG
 
@@ -87,7 +89,7 @@ Evidência histórica (rev.37): [evidência TASK-E02-11](../evidence/PR/task-e02
 
 ## 6. Fontes
 
-A pilha do MVP é `Inter, system-ui, "Segoe UI", Arial, sans-serif`. No Windows de referência, Inter não está instalada e o texto cai em Segoe UI. Os medidores usam Georgia e Arial/Helvetica; trechos técnicos usam Consolas. As fontes Microsoft não podem ser redistribuídas. TASK-E02-12 captura a fonte efetiva de cada nó e decide, com licença registrada, a fonte do sistema ou a substituta métrica compatível por plataforma.
+A pilha do MVP é `Inter, system-ui, "Segoe UI", Arial, sans-serif`. No Windows de referência, Inter não está instalada e o texto cai em Segoe UI. Os medidores usam Georgia e Arial/Helvetica; trechos técnicos usam Consolas. As fontes Microsoft não podem ser redistribuídas. TASK-E02-12 captura a fonte efetiva de cada nó e decide, com licença registrada, a fonte do sistema ou a substituta métrica compatível por plataforma. O mapping formal (Seção 2.4) suporta essa decisão na UI nativa.
 
 ## 7. Exceções de navegador
 
