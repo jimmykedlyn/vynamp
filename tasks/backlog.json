@@ -7,7 +7,7 @@
   "note": "Fonte unica de status. O Markdown em tasks/items nao carrega estado confiavel: os campos vem daqui.",
   "counts": {
     "implemented": 21,
-    "planned": 200
+    "planned": 201
   },
   "tasks": [
     {
@@ -6807,6 +6807,31 @@
       "estimate_days": {
         "min": 2,
         "max": 5
+      },
+      "risk": "médio"
+    },
+    {
+      "id": "TASK-CI-03",
+      "epic": "CI",
+      "title": "Distinguir submódulos indisponíveis de arquivos ausentes",
+      "phase": "M1",
+      "priority": "P0",
+      "status": "planned",
+      "owner_role": "engineering-delivery",
+      "requirements": [],
+      "dependencies": [
+        "TASK-CI-02"
+      ],
+      "spec": "xtask/src/validate.rs",
+      "module": "vynamp",
+      "repo": "vynamp",
+      "acceptance_ready": true,
+      "deliverable": "`check-docs` e `check-tasks` distinguem submódulo indisponível, checkout divergente e arquivo realmente ausente sem inicializar ou buscar conteúdo.",
+      "acceptance": "um link para destino em submódulo ausente ou placeholder vazio é inconclusivo e não gera `Missing link`; um checkout no SHA do gitlink com destino existente passa, e um checkout no SHA do gitlink sem destino falha nomeando documento e caminho; um checkout parcial ou em SHA diferente é explicitamente inconclusivo e não aprova silenciosamente o destino; uma TASK de submódulo ausente ou vazio não gera `Task Markdown absent`, e uma TASK sem Markdown em checkout no SHA do gitlink falha nomeada; links locais fora de submódulo mantêm a validação atual; todos os cenários rodam sem fetch, rede, init, checkout ou alteração de submódulo real; a checagem de `Missing spec` mantém política separada e inalterada.",
+      "qa": [],
+      "estimate_days": {
+        "min": 2,
+        "max": 4
       },
       "risk": "médio"
     },
