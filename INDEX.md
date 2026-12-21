@@ -122,6 +122,8 @@ Versão 0.8.1 · 2026-11-07 · Markdown de produto, tooling, bootstrap e evidên
 
 - [Estudos e requisitos](engineering/01-agents-superpowers.md) — engineering/01-agents-superpowers.md
 
+- [Plano de preparação do vertical slice CELT](docs/superpowers/plans/2026-12-21-e01-13-preparacao-e-vertical-slice.md) — docs/superpowers/plans/2026-12-21-e01-13-preparacao-e-vertical-slice.md
+
 - [Worktrees, ownership e recuperação](engineering/02-worktrees.md) — engineering/02-worktrees.md
 
 - [Gitflow e envio para o GitHub privado](engineering/03-gitflow.md) — engineering/03-gitflow.md
@@ -376,6 +378,8 @@ Versão 0.8.1 · 2026-11-07 · Markdown de produto, tooling, bootstrap e evidên
 - [TASK-CI-01 — Reescrever delivery() e github_actions() para a árvore do umbrella](tasks/items/TASK-CI-01.md) — tasks/items/TASK-CI-01.md
 
 - [TASK-CI-02 — Adicionar o job check-tasks ao CI do umbrella](tasks/items/TASK-CI-02.md) — tasks/items/TASK-CI-02.md
+
+- [TASK-CI-03 — Distinguir submódulos indisponíveis de arquivos ausentes](tasks/items/TASK-CI-03.md) — tasks/items/TASK-CI-03.md
 
 - [Evidência TASK-E19-01](evidence/PR/task-e19-01/README.md) — evidence/PR/task-e19-01/README.md; workflows Actions, validador invertido, gates locais e limitações (nenhum workflow executado no remoto).
 - [Evidência TASK-E19-02](evidence/PR/task-e19-02/README.md) — evidence/PR/task-e19-02/README.md; licença dual, governança, canal de advisory, README bilíngue e limitações (nada aberto, nada assinado).
