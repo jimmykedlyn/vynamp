@@ -5,7 +5,7 @@ name: CI
 # e as regras de arquitetura. Ver AGENTS.md secao 1.2.
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
   push:
     branches: [develop, main]
   workflow_dispatch:
