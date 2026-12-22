@@ -90,6 +90,7 @@ Versão 0.8.1 · 2026-11-07 · Markdown de produto, tooling, bootstrap e evidên
 - [ADR-026 — proposta de decoder Rust puro para Opus CELT (rejeitada)](adr/ADR-026-decoder-rust-puro-opus.md) — adr/ADR-026-decoder-rust-puro-opus.md
 - [ADR-027 — decoder CELT próprio e escopo Opus da E01-13](adr/ADR-027-opus-celt-proprio.md) — adr/ADR-027-opus-celt-proprio.md
 - [ADR-028 — coordenadas absolutas e durações locais no decode](adr/ADR-028-timeline-decode-assinada.md) — adr/ADR-028-timeline-decode-assinada.md
+- [ADR-029 — decoder Opus via adapter symphonia](adr/ADR-029-opus-via-symphonia.md) — adr/ADR-029-opus-via-symphonia.md
 - [Engine de áudio e invariantes](reference/audio/01-engine.md) — reference/audio/01-engine.md
 
 - [Matriz de formatos, codecs e tags](reference/audio/02-formats.md) — reference/audio/02-formats.md
