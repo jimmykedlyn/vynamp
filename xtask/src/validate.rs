@@ -1436,7 +1436,16 @@ pub fn spec(root: &Path) -> Result<()> {
         let target = item["target"].as_str().unwrap_or("unknown");
         eprintln!("Inconclusive [{category}] {path} document {document} target {target}");
     }
-    ensure!(c.errors.is_empty(), "Specification validation failed");
+    if !c.errors.is_empty() {
+        eprintln!(
+            "Specification validation failed: {} error(s)",
+            c.errors.len()
+        );
+        for error in &c.errors {
+            eprintln!("Error: {error}");
+        }
+        bail!("Specification validation failed");
+    }
     Ok(())
 }
 /// Collect every `uses:` reference in a workflow, at any nesting depth, so a job
