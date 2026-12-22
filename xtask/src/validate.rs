@@ -428,21 +428,17 @@ fn validate_checkout_metadata(root: &Path, checkout: &Path, submodule_name: &str
         "checkout Git metadata belongs to another superproject"
     );
 
-    let common_dir = PathBuf::from(
-        String::from_utf8(git_stdout(
-            root.as_path(),
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?)?
-        .trim(),
-    );
-    let common_dir = common_dir.canonicalize().with_context(|| {
-        format!(
-            "cannot resolve superproject Git directory {}",
-            common_dir.display()
-        )
-    })?;
-    let modules_dir = common_dir
-        .join("modules")
+    let modules_dir = git_dir
+        .ancestors()
+        .find(|path| path.file_name().is_some_and(|name| name == "modules"))
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            git_dir
+                .parent()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        })
+        .context("checkout Git directory has no effective modules directory")?
         .canonicalize()
         .context("superproject has no local submodule metadata directory")?;
     let registered_git_dir = PathBuf::from(
@@ -852,7 +848,27 @@ fn materialized_tree_entry(
         return false;
     }
     if mode == "120000" {
-        return metadata.file_type().is_symlink();
+        if !metadata.file_type().is_symlink() {
+            return false;
+        }
+        let Ok(link_target) = fs::read_link(&file_path) else {
+            return false;
+        };
+        let Ok(expected_target) = git_stdout(root, &["cat-file", "blob", expected_oid]) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            return link_target.as_os_str().as_bytes() == expected_target.as_slice();
+        }
+        #[cfg(windows)]
+        {
+            let Ok(expected_target) = std::str::from_utf8(&expected_target) else {
+                return false;
+            };
+            return link_target.as_os_str() == std::ffi::OsStr::new(expected_target);
+        }
     }
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return false;
@@ -1416,7 +1432,16 @@ pub fn spec(root: &Path) -> Result<()> {
         let target = item["target"].as_str().unwrap_or("unknown");
         eprintln!("Inconclusive [{category}] {path} document {document} target {target}");
     }
-    ensure!(c.errors.is_empty(), "Specification validation failed");
+    if !c.errors.is_empty() {
+        eprintln!(
+            "Specification validation failed: {} error(s)",
+            c.errors.len()
+        );
+        for error in &c.errors {
+            eprintln!("Error: {error}");
+        }
+        bail!("Specification validation failed");
+    }
     Ok(())
 }
 /// Collect every `uses:` reference in a workflow, at any nesting depth, so a job

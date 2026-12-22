@@ -1,0 +1,22 @@
+RED — validação byte a byte do alvo de symlink (AC)
+
+Reprodução em checkout limpo (sem diretório temporário pré-existente):
+
+    rm -rf .tmp-red-proof
+    git worktree add --detach .tmp-red-proof 1e3b308
+    git -C .tmp-red-proof rev-parse HEAD
+    git -C .tmp-red-proof rev-parse HEAD:xtask/src/validate.rs
+    git rev-parse HEAD:xtask/tests/submodule_availability.rs
+    mkdir -p .tmp-red-proof/xtask/tests
+    cp xtask/tests/submodule_availability.rs .tmp-red-proof/xtask/tests/submodule_availability.rs
+    sha256sum xtask/tests/submodule_availability.rs .tmp-red-proof/xtask/tests/submodule_availability.rs
+    cargo test --manifest-path .tmp-red-proof/xtask/Cargo.toml --test submodule_availability check_docs_reports_local_symlink_diverging_from_versioned_target_as_inconclusive -- --exact --nocapture
+
+Resultado esperado no commit exatamente 1e3b308:
+
+    assertion `left == right` failed
+    left: String("passed")
+    right: "inconclusive"
+    test check_docs_reports_local_symlink_diverging_from_versioned_target_as_inconclusive ... FAILED
+
+O teste falha porque 1e3b308 aceitava qualquer symlink materializado; a correção compara o alvo gravado no blob 120000 byte a byte. A reprodução não exige diretório não versionado pré-existente. A limpeza posterior do worktree é `git worktree remove .tmp-red-proof`.

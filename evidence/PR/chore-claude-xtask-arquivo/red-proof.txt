@@ -1,0 +1,28 @@
+Prova do vermelho (TDD) — modules_dir do git-dir efetivo do checkout
+
+Antes da correção em xtask/src/validate.rs, o modules_dir era derivado do
+git-common-dir do superprojeto (root), não do git-dir efetivo do checkout
+(que em gitfile é .git/modules/libs/decode e em worktree de submódulo é
+.git/worktrees/<name> dentro do diretório modules do superprojeto).
+
+Teste novo: check_docs_accepts_legitimate_submodule_gitfile_metadata
+(xtask/tests/submodule_availability.rs), verificação adicionada de que o
+git-dir registrado (git rev-parse --git-path modules/<name> no root) está
+sob o diretório modules efetivo do checkout.
+
+Comando: cargo test -p xtask --test submodule_availability \
+  check_docs_accepts_legitimate_submodule_gitfile_metadata -- --exact --nocapture
+
+Falha antes da correção (linha 615 do teste, unwrap do registered_git_dir):
+thread 'check_docs_accepts_legitimate_submodule_gitfile_metadata' (61716) panicked
+at xtask\tests\submodule_availability.rs:615:14:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound,
+message: "O sistema não pode encontrar o arquivo especificado." }
+— o caminho registrado não existe sob o common-dir antigo usado como modules_dir.
+
+Correção: modules_dir agora é derivado do git-dir efetivo do checkout
+(ancestrais até encontrar "modules", fallback .git/modules do superprojeto),
+e o caminho registrado é validado contra esse diretório; as verificações
+git_dir == registered_git_dir e starts_with(modules_dir) são preservadas.
+
+Após a correção: cargo test -p xtask --test submodule_availability → 24 passed.
