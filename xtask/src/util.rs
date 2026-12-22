@@ -347,6 +347,9 @@ pub fn excluded(name: &str) -> bool {
             | ".worktrees"
             | ".superpowers"
             | "_arquivo"
+            // `.arquivo` is the renamed archive directory (AGENTS.md §4): not a source of rules,
+            // specs or status, same as the legacy `_arquivo` spelling.
+            | ".arquivo"
             | "target"
             | "dist"
             | "node_modules"
@@ -567,6 +570,26 @@ mod tests {
                 .unwrap()
                 .contains(&temp.path().join("_arquivo/old/notes.md"))
         );
+    }
+    #[test]
+    fn doc_scan_skips_dotted_archive_but_keeps_underscored_one() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join(".arquivo/old")).unwrap();
+        fs::create_dir_all(temp.path().join("_arquivo/old")).unwrap();
+        fs::write(temp.path().join(".arquivo/old/notes.md"), b"not a spec").unwrap();
+        fs::write(
+            temp.path().join("_arquivo/old/notes.md"),
+            b"not a spec either",
+        )
+        .unwrap();
+        fs::write(temp.path().join("SPEC.md"), b"# Spec").unwrap();
+
+        // The archive directory (`AGENTS.md` §4) is not a source of rules,
+        // specs or status; neither spelling of it may reach the doc gate.
+        let docs = doc_files(temp.path()).unwrap();
+        assert_eq!(docs, vec![temp.path().join("SPEC.md")]);
+        assert!(!docs.contains(&temp.path().join(".arquivo/old/notes.md")));
+        assert!(!docs.contains(&temp.path().join("_arquivo/old/notes.md")));
     }
     #[test]
     fn doc_scan_skips_claude_but_generic_walk_keeps_it() {

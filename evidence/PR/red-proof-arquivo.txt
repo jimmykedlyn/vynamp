@@ -1,0 +1,4 @@
+test util::tests::doc_scan_skips_dotted_archive_but_keeps_underscored_one ... FAILED
+thread 'util::tests::doc_scan_skips_dotted_archive_but_keeps_underscored_one' (62888) panicked at xtask\src\util.rs:583:9:
+  left: ["C:\\Users\\jimmy\\AppData\\Local\\Temp\\.tmpaBzlWV\\.arquivo\\old\\notes.md", "C:\\Users\\jimmy\\AppData\\Local\\Temp\\.tmpaBzlWV\\SPEC.md"]
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 137 filtered out; finished in 0.03s
