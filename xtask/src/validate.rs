@@ -428,21 +428,17 @@ fn validate_checkout_metadata(root: &Path, checkout: &Path, submodule_name: &str
         "checkout Git metadata belongs to another superproject"
     );
 
-    let common_dir = PathBuf::from(
-        String::from_utf8(git_stdout(
-            root.as_path(),
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?)?
-        .trim(),
-    );
-    let common_dir = common_dir.canonicalize().with_context(|| {
-        format!(
-            "cannot resolve superproject Git directory {}",
-            common_dir.display()
-        )
-    })?;
-    let modules_dir = common_dir
-        .join("modules")
+    let modules_dir = git_dir
+        .ancestors()
+        .find(|path| path.file_name().is_some_and(|name| name == "modules"))
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            git_dir
+                .parent()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        })
+        .context("checkout Git directory has no effective modules directory")?
         .canonicalize()
         .context("superproject has no local submodule metadata directory")?;
     let registered_git_dir = PathBuf::from(
