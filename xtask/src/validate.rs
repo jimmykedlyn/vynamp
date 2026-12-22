@@ -852,7 +852,27 @@ fn materialized_tree_entry(
         return false;
     }
     if mode == "120000" {
-        return metadata.file_type().is_symlink();
+        if !metadata.file_type().is_symlink() {
+            return false;
+        }
+        let Ok(link_target) = fs::read_link(&file_path) else {
+            return false;
+        };
+        let Ok(expected_target) = git_stdout(root, &["cat-file", "blob", expected_oid]) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            return link_target.as_os_str().as_bytes() == expected_target.as_slice();
+        }
+        #[cfg(windows)]
+        {
+            let Ok(expected_target) = std::str::from_utf8(&expected_target) else {
+                return false;
+            };
+            return link_target.as_os_str() == std::ffi::OsStr::new(expected_target);
+        }
     }
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return false;

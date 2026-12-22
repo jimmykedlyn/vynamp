@@ -1369,3 +1369,115 @@ fn check_tasks_public_command_prints_json_and_fails_for_absent_gitlink_task() {
     assert!(!report["errors"].to_string().contains("Missing spec"));
     assert!(String::from_utf8_lossy(&output.stderr).contains("Task validation failed"));
 }
+
+#[test]
+fn check_docs_reports_local_symlink_diverging_from_versioned_target_as_inconclusive() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    let source = fixture._temp.path().join("symlink-module-source");
+    fs::create_dir_all(source.join("docs")).unwrap();
+    fs::write(source.join("docs/real.md"), "real target\n").unwrap();
+    fs::write(source.join("docs/falso.md"), "false target\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("real.md", source.join("docs/link.md")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file("real.md", source.join("docs/link.md")).unwrap();
+    Fixture::git(&source, &["init", "-q"]);
+    Fixture::git(&source, &["config", "user.email", "test@example.invalid"]);
+    Fixture::git(&source, &["config", "user.name", "Tooling Test"]);
+    Fixture::git(&source, &["add", "."]);
+    Fixture::git(&source, &["commit", "-q", "-m", "module fixture"]);
+    let checkout = fixture.root.join("libs/decode");
+    fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+    Fixture::git(
+        &source,
+        &[
+            "clone",
+            "-q",
+            "--no-hardlinks",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let sha = Fixture::git_text(&checkout, &["rev-parse", "HEAD"]);
+    Fixture::git(
+        &fixture.root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sha},libs/decode"),
+        ],
+    );
+    fs::remove_file(checkout.join("docs/link.md")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("falso.md", checkout.join("docs/link.md")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file("falso.md", checkout.join("docs/link.md")).unwrap();
+    fixture.add_probe_link("libs/decode/docs/link.md");
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"], "inconclusive", "{report:#}");
+    assert!(
+        report["inconclusive"]
+            .to_string()
+            .contains("checkout_partial")
+    );
+}
+
+#[test]
+fn check_docs_reports_symlink_target_with_trailing_space_as_inconclusive() {
+    let fixture = Fixture::new();
+    fixture.initialize_docs_fixture();
+    let source = fixture._temp.path().join("symlink-space-module-source");
+    fs::create_dir_all(source.join("docs")).unwrap();
+    fs::write(source.join("docs/real.md"), "real target\n").unwrap();
+    fs::write(source.join("docs/real.md "), "real target with space\n").unwrap();
+    // The versioned link target carries a trailing space that the tree blob keeps.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("real.md ", source.join("docs/link.md")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file("real.md ", source.join("docs/link.md")).unwrap();
+    Fixture::git(&source, &["init", "-q"]);
+    Fixture::git(&source, &["config", "user.email", "test@example.invalid"]);
+    Fixture::git(&source, &["config", "user.name", "Tooling Test"]);
+    Fixture::git(&source, &["add", "."]);
+    Fixture::git(&source, &["commit", "-q", "-m", "module fixture"]);
+    let checkout = fixture.root.join("libs/decode");
+    fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+    Fixture::git(
+        &source,
+        &[
+            "clone",
+            "-q",
+            "--no-hardlinks",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let sha = Fixture::git_text(&checkout, &["rev-parse", "HEAD"]);
+    Fixture::git(
+        &fixture.root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sha},libs/decode"),
+        ],
+    );
+    // The checkout link drops the trailing space; the comparison must notice byte-wise.
+    fs::remove_file(checkout.join("docs/link.md")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("real.md", checkout.join("docs/link.md")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file("real.md", checkout.join("docs/link.md")).unwrap();
+    fixture.add_probe_link("libs/decode/docs/link.md");
+    let output = fixture.run_xtask(&[OsStr::new("check-docs")]);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"], "inconclusive", "{report:#}");
+    assert!(
+        report["inconclusive"]
+            .to_string()
+            .contains("checkout_partial")
+    );
+}
