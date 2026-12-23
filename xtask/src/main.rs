@@ -1,20 +1,11 @@
-mod agents;
-mod authoring;
-mod branding;
-mod catalog;
-mod ci;
-mod github;
-mod package;
-mod release;
-mod repo;
-mod secrets;
-mod signing;
-mod tasks_github;
-mod util;
-mod validate;
+// Gate implementations live in the library crate so integration tests can call
+// them; the binary only owns the CLI.
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+use xtask::{
+    agents, authoring, ci, github, package, release, repo, secrets, tasks_github, validate,
+};
 #[derive(Parser)]
 #[command(version, about = "Vynamp development automation — Rust only")]
 struct Cli {

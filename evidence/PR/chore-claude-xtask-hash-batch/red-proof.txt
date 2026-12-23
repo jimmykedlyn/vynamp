@@ -1,0 +1,5 @@
+== cargo test -p xtask --test hash_batch (sem o fix, commit previsto) ==
+     10 error[E0433]: cannot find module or crate `xtask` in this scope
+      1 error: could not compile `xtask` (test "hash_batch") due to 10 previous errors
+
+==exit=101==

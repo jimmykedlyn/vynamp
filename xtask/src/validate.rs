@@ -132,10 +132,10 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 #[derive(Clone, Debug)]
-struct SubmoduleEntry {
-    name: String,
-    url: String,
-    path: Option<PathBuf>,
+pub struct SubmoduleEntry {
+    pub name: String,
+    pub url: String,
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -351,14 +351,26 @@ fn submodule_repo(entry: &SubmoduleEntry) -> Option<&str> {
     (!slug.is_empty()).then_some(slug)
 }
 
-#[derive(Debug)]
-enum TargetStatus {
+#[derive(Clone, Debug)]
+pub enum TargetStatus {
     Present,
     Missing,
     Inconclusive {
         category: &'static str,
         details: String,
     },
+}
+
+impl TargetStatus {
+    /// Coarse verdict label for tests and diagnostics; the inconclusive details
+    /// stay out of it so equality compares provenance, not prose.
+    pub fn debug_label(&self) -> String {
+        match self {
+            Self::Present => "present".into(),
+            Self::Missing => "missing".into(),
+            Self::Inconclusive { category, .. } => format!("inconclusive:{category}"),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -814,20 +826,225 @@ fn submodule_target(root: &Path, entry: &SubmoduleEntry, target: &Path) -> Targe
 }
 
 fn hash_worktree_blob(root: &Path, path: &Path) -> Result<String> {
+    // Single-file convenience wrapper over the batch path; one spawn, same
+    // semantics (`--path` filters the content like `hash-object` on a tracked
+    // file would).
+    let mut results = batch_hash_worktree_blobs(root, &[path.to_path_buf()])?;
+    results
+        .pop()
+        .context("batch hashing returned no result")?
+        .map_err(anyhow::Error::msg)
+}
+
+/// Hash worktree files in one `git hash-object --stdin-paths` spawn per batch.
+///
+/// The per-file form spawns one `git` process per versioned file, which at ~25k
+/// paths dominates `check-tasks` runtime. `--stdin-paths` takes the paths on
+/// stdin and prints one hash per line, in input order. Per-path filtering via
+/// `--path` is not available in batch mode, but `--stdin-paths` resolves each
+/// path against the repository root the same way, so tracked text files get the
+/// same clean-filter treatment as `hash-object --path <p> -- <p>`.
+pub fn batch_hash_worktree_blobs(
+    root: &Path,
+    paths: &[PathBuf],
+) -> Result<Vec<Result<String, String>>> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    // A single unreadable path makes `hash-object` fail the whole batch, so
+    // missing files are sieved out up front and reported per-path instead. The
+    // files were just listed by the tree walk, so the race window is the same
+    // one the per-file form had.
+    let hashable: Vec<&PathBuf> = paths
+        .iter()
+        .filter(|path| root.join(path).is_file())
+        .collect();
+    let missing: Vec<bool> = paths
+        .iter()
+        .map(|path| !root.join(path).is_file())
+        .collect();
+    if hashable.is_empty() {
+        return Ok(paths
+            .iter()
+            .map(|_| Err("path is not a readable file".into()))
+            .collect());
+    }
+
     let mut command = std::process::Command::new("git");
     scrub_git_env(&mut command);
-    let path_text = path.to_str().context("Checkout path is not valid UTF-8")?;
-    let output = command
-        .args(["hash-object", "--path", path_text, "--", path_text])
+    command
+        .args(["hash-object", "--stdin-paths"])
         .current_dir(root)
-        .output()
-        .context("Start git hash-object for checkout file")?;
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .context("Start git hash-object --stdin-paths batch")?;
+    let Some(stdin) = child.stdin.as_mut() else {
+        bail!("git hash-object --stdin-paths has no stdin");
+    };
+    for path in &hashable {
+        let text = path.to_str().context("Checkout path is not valid UTF-8")?;
+        // This git's `--stdin-paths` stops at the first NUL, so paths are
+        // newline-separated; a trailing newline in a checkout path would break
+        // this, but `safe_submodule_path` already rejects those.
+        stdin
+            .write_all(text.as_bytes())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .context("Write to git hash-object batch stdin")?;
+    }
+    let output = child
+        .wait_with_output()
+        .context("Wait for git hash-object batch")?;
     ensure!(
         output.status.success(),
-        "git hash-object failed: {}",
+        "git hash-object --stdin-paths failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    let stdout = String::from_utf8(output.stdout)?;
+    let mut hashes = stdout.lines().map(|line| line.trim().to_owned());
+    // Rebuild results in the original `paths` order, inserting Err for missing.
+    let mut results = Vec::with_capacity(paths.len());
+    for is_missing in missing {
+        if is_missing {
+            results.push(Err("path is not a readable file".into()));
+        } else {
+            let hash = hashes
+                .next()
+                .map(Ok::<String, String>)
+                .unwrap_or_else(|| Err("git hash-object returned fewer hashes than paths".into()));
+            results.push(hash);
+        }
+    }
+    Ok(results)
+}
+
+/// Memoized verification results for `submodule_target`, keyed by the submodule
+/// checkout path and the gitlink SHA being verified against.
+///
+/// The verdict only depends on the checkout contents and the SHA, both frozen
+/// for the lifetime of one gate run, so the ~162 `check-tasks` consultations of
+/// the same submodule resolve to one full verification each. Memory-scoped by
+/// design: a new gate run rebuilds it and sees fresh filesystem state.
+#[derive(Default)]
+pub struct SubmoduleTargetCache {
+    entries: std::collections::HashMap<(PathBuf, String), CachedTargetStatus>,
+}
+
+#[derive(Clone, Debug)]
+struct CachedTargetStatus {
+    status: TargetStatus,
+}
+
+impl SubmoduleTargetCache {
+    /// An empty cache; verdicts are filled in as submodules are verified.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of distinct (checkout, gitlink) pairs verified so far.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether nothing has been verified yet.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// `submodule_target` with memoization; see [`SubmoduleTargetCache`].
+pub fn submodule_target_cached(
+    root: &Path,
+    entry: &SubmoduleEntry,
+    target: &Path,
+    cache: &mut SubmoduleTargetCache,
+) -> TargetStatus {
+    let Some(module_path) = entry.path.as_ref() else {
+        return submodule_target(root, entry, target);
+    };
+    let sha = match umbrella_gitlink_sha(root, module_path) {
+        Ok(sha) => sha,
+        Err(status) => return status,
+    };
+    let key = (module_path.clone(), sha);
+    if let Some(cached) = cache.entries.get(&key) {
+        return cached.status.clone();
+    }
+    let status = submodule_target(root, entry, target);
+    cache.entries.insert(
+        key,
+        CachedTargetStatus {
+            status: status.clone(),
+        },
+    );
+    status
+}
+
+/// Read the stage-0 gitlink SHA the umbrella index holds for `module_path`.
+fn umbrella_gitlink_sha(root: &Path, module_path: &Path) -> Result<String, TargetStatus> {
+    let module_text = module_path.to_string_lossy().replace('\\', "/");
+    let index = match git_output(root, &["ls-files", "--stage", "-z"]) {
+        Ok(output) if output.status.success() => output.stdout,
+        Ok(output) => {
+            return Err(incomplete(
+                "gitlink_unavailable",
+                format!(
+                    "umbrella index unreadable: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+            ));
+        }
+        Err(error) => {
+            return Err(incomplete(
+                "gitlink_unavailable",
+                format!("umbrella index unreadable: {error}"),
+            ));
+        }
+    };
+    let record = index
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .find(|record| {
+            record
+                .iter()
+                .position(|byte| *byte == b'\t')
+                .is_some_and(|separator| &record[separator + 1..] == module_text.as_bytes())
+        });
+    let Some(record) = record else {
+        return Err(incomplete(
+            "gitlink_unavailable",
+            format!("expected one stage-0 gitlink for {}", module_path.display()),
+        ));
+    };
+    let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
+        return Err(incomplete(
+            "gitlink_unavailable",
+            "malformed umbrella index entry",
+        ));
+    };
+    let Ok(metadata) = std::str::from_utf8(&record[..separator]) else {
+        return Err(incomplete(
+            "gitlink_unavailable",
+            "umbrella index metadata is not UTF-8",
+        ));
+    };
+    let fields: Vec<_> = metadata.split_ascii_whitespace().collect();
+    if fields.len() != 3 || fields[0] != "160000" || fields[2] != "0" {
+        return Err(incomplete(
+            "gitlink_unavailable",
+            "umbrella index entry is not one stage-0 mode-160000 gitlink",
+        ));
+    }
+    let sha = fields[1];
+    if (sha.len() != 40 && sha.len() != 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(incomplete(
+            "gitlink_unavailable",
+            "gitlink object ID is invalid",
+        ));
+    }
+    Ok(sha.to_owned())
 }
 
 fn materialized_tree_entry(
@@ -1071,6 +1288,8 @@ fn lum(color: &str) -> Result<f64> {
 pub fn spec(root: &Path) -> Result<()> {
     let mut c = Checks::default();
     let config = submodule_config(root);
+    // One full verification per (checkout, gitlink) pair for the whole run.
+    let mut target_cache = SubmoduleTargetCache::new();
     let all = doc_files(root)?;
     let md: Vec<_> = all
         .iter()
@@ -1134,7 +1353,7 @@ pub fn spec(root: &Path) -> Result<()> {
                     {
                         incomplete("gitmodules_invalid", issue.clone())
                     } else {
-                        submodule_target(root, &entry, &relative_target)
+                        submodule_target_cached(root, &entry, &relative_target, &mut target_cache)
                     };
                     match status {
                         TargetStatus::Present => {}
@@ -1233,7 +1452,7 @@ pub fn spec(root: &Path) -> Result<()> {
         }
         let markdown = if let Some(Ok(entry)) = &repo_entry {
             let target = PathBuf::from(format!("tasks/items/{id}.md"));
-            match submodule_target(root, entry, &target) {
+            match submodule_target_cached(root, entry, &target, &mut target_cache) {
                 TargetStatus::Present => {
                     let checkout =
                         root.join(entry.path.as_ref().context("Submodule path missing")?);
@@ -2342,6 +2561,8 @@ pub fn tasks(root: &Path) -> Result<()> {
     };
     let mut c = Checks::default();
     let config = submodule_config(root);
+    // One full verification per (checkout, gitlink) pair for the whole run.
+    let mut target_cache = SubmoduleTargetCache::new();
     let mut task_findings = Vec::new();
     let mut task_inconclusive = Vec::new();
     for task in data["tasks"].as_array().into_iter().flatten() {
@@ -2373,7 +2594,7 @@ pub fn tasks(root: &Path) -> Result<()> {
             }
         };
         let target = PathBuf::from(format!("tasks/items/{id}.md"));
-        match submodule_target(root, &entry, &target) {
+        match submodule_target_cached(root, &entry, &target, &mut target_cache) {
             TargetStatus::Present => {}
             TargetStatus::Missing => task_findings.push(format!("{id} task file absent")),
             TargetStatus::Inconclusive { category, details } => {
