@@ -378,7 +378,7 @@
     {
       "id": "TASK-E01-13",
       "epic": "E01",
-      "title": "Opus CELT-only (música fullband)",
+      "title": "Opus fullband via adapter symphonia (música)",
       "phase": "M2",
       "priority": "P0",
       "status": "planned",
@@ -394,21 +394,21 @@
       "module": "vynamp-decode",
       "repo": "vynamp-decode",
       "acceptance_ready": true,
-      "deliverable": "Demux Opus/Ogg no parser compartilhado e decoder CELT próprio em Rust, sem bibliotecas externas, para perfil 48 kHz family 0 mono/estéreo, output_gain=0 e TOC 28–31.",
+      "deliverable": "Adapter Opus sobre o crate `symphonia` (pure-Rust, MIT, ADR-029) sobre o demuxer Ogg compartilhado, para perfil 48 kHz mapping family 0 mono/estéreo, output_gain=0 e TOC 28–31; demux Opus/Ogg (OpusHead/OpusTags, granule, pre-skip/end trim, seek) estende o parser compartilhado; a API temporal segue a ADR-028 (`Packet::pts`, `timeline_origin`, `SeekTo::frame`, preroll); Opus só é anunciado como suportado após o gate DECODE-AC-56. O trabalho de decoder CELT próprio é histórico e não integra a entrega.",
       "acceptance": "SNR >= 90 dB contra o PCM trimado de `ref.wav` (tolerância explícita para lossy); `Track::frames` devolve os frames brutos declarados pelo contêiner, `Track::delay` devolve o pre-skip e `Track::padding` devolve o end trim, inclusive o eventual trim inferido pelos spans do último pacote no EOS; `Reader::frames()` e `position()` contam a timeline trimada (`frames - delay - padding`), e o seek para um alvo alcançável na metade cai no slice esperado conforme a spec; no ramo `<`, origem inicial é zero e mantém exatamente GP samples; no ramo `==`, mantém todos os samples e padding zero; no ramo `>` mesmo com páginas anteriores incompletas, trabalha para trás, usa `G_initial = GP - D_first`, mantém todos os samples e padding zero; a posição PCM inicial `G_initial - pre-skip` deve ser positiva conforme RFC 7845 §4.5, senão o vetor é inválido; a RFC não especifica ramo de igualdade em §4.5, e manter tudo decorre do cálculo §4.4; entrada com `GP < pre-skip` falha com `Invalid`; framing/packet malformado falha com `Invalid` sem PCM; configuração reconhecida fora do perfil retorna `Unsupported` antes de anunciar suporte",
       "qa": [
         "QA-015"
       ],
       "estimate_days": {
-        "min": 20,
-        "max": 60
+        "min": 5,
+        "max": 15
       },
-      "risk": "alto"
+      "risk": "médio"
     },
     {
       "id": "TASK-E01-14",
       "epic": "E01",
-      "title": "Opus SILK + modo híbrido",
+      "title": "Validação Opus SILK/híbrido e repin",
       "phase": "M2",
       "priority": "P0",
       "status": "planned",
@@ -425,8 +425,8 @@
       "module": "vynamp-decode",
       "repo": "vynamp-decode",
       "acceptance_ready": true,
-      "deliverable": "Adapter Opus SILK e modo híbrido em Ogg.",
-      "acceptance": "todo pacote do arquivo SILK-only tem config de TOC entre 0 e 11 e todo pacote do arquivo híbrido tem config de TOC entre 12 e 15; SNR >= 80 dB contra a referência (tolerância explícita, menor que CELT pelo codec); `frames()` devolve a contagem bruta do manifesto; seek para o frame da metade cai no slice esperado",
+      "deliverable": "Validação/repin: gerar as fixtures do DECODE-AC-57 (SILK-only e híbrido), validar TOC configs 0–11/12–15, SNR >= 80 dB, `frames()` e seek contra a saída do adapter symphonia entregue pela TASK-E01-13, registrar a cobertura do symphonia e fazer o repin do submódulo no umbrella.",
+      "acceptance": "todo pacote do arquivo SILK-only tem config de TOC entre 0 e 11 e todo pacote do arquivo híbrido tem config de TOC entre 12 e 15; SNR >= 80 dB contra a referência FFmpeg fixada (tolerância explícita, menor que CELT pelo codec); `frames()` devolve a contagem bruta do manifesto; seek para o frame da metade cai no slice esperado; o submódulo `vynamp-decode` com esta validação está repinado no umbrella pelo merge commit",
       "qa": [
         "QA-015"
       ],
@@ -434,7 +434,7 @@
         "min": 2,
         "max": 5
       },
-      "risk": "médio"
+      "risk": "baixo"
     },
     {
       "id": "TASK-E01-15",
