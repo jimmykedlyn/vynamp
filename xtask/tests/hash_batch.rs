@@ -282,17 +282,13 @@ fn submodule_target_reports_nested_gitlink_target_as_inconclusive() {
     let root = fixture.temp.path().to_path_buf();
     let checkout = root.join("libs/decode");
     // Commit the nested gitlink (a 160000 tree entry pointing at another repo)
-    // inside the module source, then pin the umbrella gitlink at that commit.
-    fs::write(checkout.join("tasks/ITEM.md"), "task\n").unwrap_or_else(|_| unreachable!());
-    git_text(&checkout, &["init", "-q"]); // no-op if already a repo
-    // Create a second repo to embed as a nested gitlink.
+    // inside the module checkout, then pin the umbrella gitlink at that commit.
     let inner = fixture.temp.path().join("inner-source");
     fs::create_dir_all(&inner).unwrap();
     git_text(&inner, &["init", "-q"]);
     fs::write(inner.join("doc.md"), "nested\n").unwrap();
     git_text(&inner, &["add", "."]);
     git_text(&inner, &["commit", "-q", "-m", "inner"]);
-    git_text(&inner, &["rev-parse", "HEAD"]);
     // Add the inner repo as a gitlink tree entry under vendor/nested.
     fs::create_dir_all(checkout.join("vendor/nested")).unwrap();
     let inner_sha = git_text(&inner, &["rev-parse", "HEAD"]);

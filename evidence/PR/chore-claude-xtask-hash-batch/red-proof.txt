@@ -28,3 +28,15 @@ a correcao da causa-raiz (nao inserir 160000 em verdicts) foi aplicada
 independentemente, e a precedencia do oraculo fica protegida por construcao.
 Com o fix: cargo test -p xtask --test hash_batch submodule_target_reports_nested
 -> test result: ok. 1 passed.
+
+== Teste de gitlink aninhado (RED REAL pos-review 3, commit efc431b) ==
+Teste: submodule_target_reports_nested_gitlink_target_as_inconclusive
+Variante buggy simulada: 160000 inserido em verdicts (sem `continue`), nested preenchido.
+Comando: cargo test -p xtask --test hash_batch submodule_target_reports_nested
+thread 'submodule_target_reports_nested_gitlink_target_as_inconclusive' panicked at xtask\tests\hash_batch.rs:315:5:
+assertion `left == right` failed: a nested gitlink target must not be answered Present
+  left: "present"
+ right: "inconclusive:checkout_partial"
+test result: FAILED. 0 passed; 1 failed; 5 filtered out
+
+Com o fix (continue): o teste passa -> inconclusive:checkout_partial via branch nested.
