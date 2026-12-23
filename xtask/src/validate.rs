@@ -937,7 +937,9 @@ pub struct SubmoduleTargetCache {
 
 /// One verified submodule tree: verdict per path and the nested gitlink prefixes.
 struct VerifiedSubmoduleTree {
-    // Present for every tree entry (and its directory prefixes and the root).
+    // Present for every verified, materialized tree entry (plus its directory
+    // prefixes and the checkout root). Mode-160000 entries are excluded here;
+    // they live only in `nested`.
     verdicts: std::collections::BTreeMap<PathBuf, TargetStatus>,
     // Prefixes of mode-160000 entries; a target under any of them is not
     // answerable without verifying the nested checkout.
@@ -1208,12 +1210,14 @@ fn verify_submodule_tree(
     // root itself (an empty target is a link to the submodule root).
     let mut target_map = std::collections::BTreeMap::new();
     target_map.insert(PathBuf::new(), TargetStatus::Present);
-    // Nested gitlink prefixes, gathered in the same pass that fills verdicts;
-    // a target under one of them is not answerable from this map alone.
+    // Nested gitlinks (mode 160000) go only into `nested`, never into the
+    // verdicts: their checkout was not verified, so neither presence nor
+    // absence is proven for them or for anything under them.
     let mut nested: Vec<PathBuf> = Vec::new();
     for item in &tree {
         if item.mode == "160000" {
             nested.push(item.path.clone());
+            continue;
         }
         target_map.insert(item.path.clone(), TargetStatus::Present);
     }

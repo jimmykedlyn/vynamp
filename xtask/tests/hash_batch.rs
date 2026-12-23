@@ -272,3 +272,53 @@ fn submodule_target_cache_distinguishes_targets_under_same_gitlink() {
     // same slot because they use the same gitlink.
     assert_eq!(cache.len(), 1, "single (checkout, gitlink) pair verified");
 }
+
+/// A target exactly equal to a nested gitlink path (mode 160000) inside the
+/// submodule must come back inconclusive, not Present: the nested checkout was
+/// never verified, so neither presence nor absence is proven.
+#[test]
+fn submodule_target_reports_nested_gitlink_target_as_inconclusive() {
+    let fixture = ModuleFixture::new();
+    let root = fixture.temp.path().to_path_buf();
+    let checkout = root.join("libs/decode");
+    // Commit the nested gitlink (a 160000 tree entry pointing at another repo)
+    // inside the module source, then pin the umbrella gitlink at that commit.
+    fs::write(checkout.join("tasks/ITEM.md"), "task\n").unwrap_or_else(|_| unreachable!());
+    git_text(&checkout, &["init", "-q"]); // no-op if already a repo
+    // Create a second repo to embed as a nested gitlink.
+    let inner = fixture.temp.path().join("inner-source");
+    fs::create_dir_all(&inner).unwrap();
+    git_text(&inner, &["init", "-q"]);
+    fs::write(inner.join("doc.md"), "nested\n").unwrap();
+    git_text(&inner, &["add", "."]);
+    git_text(&inner, &["commit", "-q", "-m", "inner"]);
+    git_text(&inner, &["rev-parse", "HEAD"]);
+    // Add the inner repo as a gitlink tree entry under vendor/nested.
+    fs::create_dir_all(checkout.join("vendor/nested")).unwrap();
+    let inner_sha = git_text(&inner, &["rev-parse", "HEAD"]);
+    git_text(
+        &checkout,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{inner_sha},vendor/nested"),
+        ],
+    );
+    git_text(&checkout, &["commit", "-q", "-m", "with nested gitlink"]);
+    let head = git_text(&checkout, &["rev-parse", "HEAD"]);
+    fixture.set_gitlink(&head);
+    let entry = ModuleFixture::entry();
+
+    let status = xtask::validate::submodule_target_cached(
+        &root,
+        &entry,
+        Path::new("vendor/nested"),
+        &mut xtask::validate::SubmoduleTargetCache::new(),
+    );
+    assert_eq!(
+        status.debug_label(),
+        "inconclusive:checkout_partial",
+        "a nested gitlink target must not be answered Present"
+    );
+}

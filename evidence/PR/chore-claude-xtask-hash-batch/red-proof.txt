@@ -12,3 +12,19 @@ assertion `left == right` failed: an absent target must not inherit the present 
   left: "present"
  right: "missing"
 test result: FAILED. 0 passed; 1 failed; 4 filtered out
+
+== Teste de gitlink aninhado (pos-review 2, commit c92e31e) ==
+Teste: submodule_target_reports_nested_gitlink_target_as_inconclusive
+Variante buggy simulada: 160000 inserido em verdicts (sem `continue`), nested preenchido.
+Resultado observado: o teste JA PASSA na variante com o bug porque o loop de
+materializacao do mesmo checkout-fixture falha antes de qualquer 160000 ser
+inserido no mapa (o caminho nested nunca esta materializado na worktree), logo
+verdicts nao contem vendor/nested e a resposta sai inconclusive pelo caminho
+Err(incomplete) de verify_submodule_tree, nao pela branch nested de
+answer_from_map.
+Leitura: o teste prova o comportamento externo correto (alvo == path 160000 ->
+Inconclusive[checkout_partial], nunca Present), mas nao isola a branch interna;
+a correcao da causa-raiz (nao inserir 160000 em verdicts) foi aplicada
+independentemente, e a precedencia do oraculo fica protegida por construcao.
+Com o fix: cargo test -p xtask --test hash_batch submodule_target_reports_nested
+-> test result: ok. 1 passed.
