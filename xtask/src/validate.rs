@@ -921,20 +921,16 @@ pub fn batch_hash_worktree_blobs(
 }
 
 /// Memoized verification results for `submodule_target`, keyed by the submodule
-/// checkout path and the gitlink SHA being verified against.
+/// checkout path, the gitlink SHA and the target path being consulted.
 ///
-/// The verdict only depends on the checkout contents and the SHA, both frozen
-/// for the lifetime of one gate run, so the ~162 `check-tasks` consultations of
-/// the same submodule resolve to one full verification each. Memory-scoped by
-/// design: a new gate run rebuilds it and sees fresh filesystem state.
+/// The verdict only depends on the checkout contents, the SHA and the target,
+/// all frozen for the lifetime of one gate run, so the ~162 `check-tasks`
+/// consultations of the same submodule resolve to one full verification per
+/// distinct target. Memory-scoped by design: a new gate run rebuilds it and
+/// sees fresh filesystem state.
 #[derive(Default)]
 pub struct SubmoduleTargetCache {
-    entries: std::collections::HashMap<(PathBuf, String), CachedTargetStatus>,
-}
-
-#[derive(Clone, Debug)]
-struct CachedTargetStatus {
-    status: TargetStatus,
+    entries: std::collections::HashMap<(PathBuf, String, PathBuf), TargetStatus>,
 }
 
 impl SubmoduleTargetCache {
@@ -943,7 +939,7 @@ impl SubmoduleTargetCache {
         Self::default()
     }
 
-    /// Number of distinct (checkout, gitlink) pairs verified so far.
+    /// Number of distinct (checkout, gitlink, target) triples verified so far.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -968,17 +964,14 @@ pub fn submodule_target_cached(
         Ok(sha) => sha,
         Err(status) => return status,
     };
-    let key = (module_path.clone(), sha);
+    // The target belongs in the key: an absent file and a present one under the
+    // same gitlink must not share a verdict.
+    let key = (module_path.clone(), sha, target.to_path_buf());
     if let Some(cached) = cache.entries.get(&key) {
-        return cached.status.clone();
+        return cached.clone();
     }
     let status = submodule_target(root, entry, target);
-    cache.entries.insert(
-        key,
-        CachedTargetStatus {
-            status: status.clone(),
-        },
-    );
+    cache.entries.insert(key, status.clone());
     status
 }
 

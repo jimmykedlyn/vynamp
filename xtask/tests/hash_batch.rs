@@ -225,3 +225,37 @@ fn submodule_target_cached_answers_definitively_on_verified_checkout() {
         "verified checkout at the gitlink must give a definitive verdict"
     );
 }
+
+/// The cache key includes the target: two targets under the same (checkout,
+/// gitlink) get their own verdicts, so an absent file is not served the verdict
+/// of a present one.
+#[test]
+fn submodule_target_cache_distinguishes_targets_under_same_gitlink() {
+    let fixture = ModuleFixture::new();
+    let root = fixture.temp.path().to_path_buf();
+    let checkout = root.join("libs/decode");
+    let sha = git_text(&checkout, &["rev-parse", "HEAD"]);
+    fixture.set_gitlink(&sha);
+    let entry = ModuleFixture::entry();
+
+    let mut cache = xtask::validate::SubmoduleTargetCache::new();
+    let present = xtask::validate::submodule_target_cached(
+        &root,
+        &entry,
+        Path::new("tasks/ITEM.md"),
+        &mut cache,
+    );
+    let absent = xtask::validate::submodule_target_cached(
+        &root,
+        &entry,
+        Path::new("tasks/NOPE.md"),
+        &mut cache,
+    );
+    assert_eq!(present.debug_label(), "present");
+    assert_eq!(
+        absent.debug_label(),
+        "missing",
+        "an absent target must not inherit the present target's verdict"
+    );
+    assert_eq!(cache.len(), 2, "each target occupies its own cache slot");
+}

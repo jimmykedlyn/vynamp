@@ -3,3 +3,12 @@
       1 error: could not compile `xtask` (test "hash_batch") due to 10 previous errors
 
 ==exit=101==
+
+== Vermelho logico do teste novo (pos-review, chave sem target) ==
+Comando: cargo test -p xtask --test hash_batch submodule_target_cache_distinguishes
+Variante buggy simulada: chave do cache reduzida a (module_path, sha), target omitido.
+thread 'submodule_target_cache_distinguishes_targets_under_same_gitlink' panicked at xtask\tests\hash_batch.rs:255:5:
+assertion `left == right` failed: an absent target must not inherit the present target's verdict
+  left: "present"
+ right: "missing"
+test result: FAILED. 0 passed; 1 failed; 4 filtered out
