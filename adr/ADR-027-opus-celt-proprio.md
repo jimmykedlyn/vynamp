@@ -1,8 +1,16 @@
 # ADR-027 — decoder CELT próprio e escopo Opus da TASK-E01-13
 
-- **Status:** Aceita pelo mantenedor em 2026-12-09; pendente de integração em `develop`
+- **Status:** Aceita pelo mantenedor em 2026-12-09; emendada pela [ADR-029](ADR-029-opus-via-symphonia.md) em 2026-12-22 — item 4 (proibição de crates de decoder) revogado; demais itens válidos; pendente de integração em `develop`
 - **Data:** 2026-12-09
 - **Decisor:** jimmykedlyn
+
+> **Emenda aceita em 2026-12-22:** [ADR-029](ADR-029-opus-via-symphonia.md) revoga
+> exclusivamente o item 4 (proibição de crates externos e decoders de terceiros) — o
+> decoder Opus da E01-13 passa a ser um adapter sobre o crate symphonia (pure-Rust, MIT).
+> Os demais itens permanecem válidos: perfil 48 kHz family 0 mono/estéreo, TOC configs
+> 28–31, `output_gain = 0`, validação estrutural antes de anunciar, proveniência, e
+> `DECODE-AC-56` como gate obrigatório de SNR >= 90 dB. O corpo abaixo foi preservado
+> sem reescrita; o texto do item 4 reflete a decisão revogada.
 
 > A escolha técnica foi delegada pelo mantenedor e está registrada nesta ADR. Enquanto
 > esta emenda não integrar `develop`, a implementação deve aguardar; isso não reabre as

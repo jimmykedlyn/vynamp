@@ -1,0 +1,42 @@
+== cargo test -p xtask --test hash_batch (sem o fix, commit previsto) ==
+     10 error[E0433]: cannot find module or crate `xtask` in this scope
+      1 error: could not compile `xtask` (test "hash_batch") due to 10 previous errors
+
+==exit=101==
+
+== Vermelho logico do teste novo (pos-review, chave sem target) ==
+Comando: cargo test -p xtask --test hash_batch submodule_target_cache_distinguishes
+Variante buggy simulada: chave do cache reduzida a (module_path, sha), target omitido.
+thread 'submodule_target_cache_distinguishes_targets_under_same_gitlink' panicked at xtask\tests\hash_batch.rs:255:5:
+assertion `left == right` failed: an absent target must not inherit the present target's verdict
+  left: "present"
+ right: "missing"
+test result: FAILED. 0 passed; 1 failed; 4 filtered out
+
+== Teste de gitlink aninhado (pos-review 2, commit c92e31e) ==
+Teste: submodule_target_reports_nested_gitlink_target_as_inconclusive
+Variante buggy simulada: 160000 inserido em verdicts (sem `continue`), nested preenchido.
+Resultado observado: o teste JA PASSA na variante com o bug porque o loop de
+materializacao do mesmo checkout-fixture falha antes de qualquer 160000 ser
+inserido no mapa (o caminho nested nunca esta materializado na worktree), logo
+verdicts nao contem vendor/nested e a resposta sai inconclusive pelo caminho
+Err(incomplete) de verify_submodule_tree, nao pela branch nested de
+answer_from_map.
+Leitura: o teste prova o comportamento externo correto (alvo == path 160000 ->
+Inconclusive[checkout_partial], nunca Present), mas nao isola a branch interna;
+a correcao da causa-raiz (nao inserir 160000 em verdicts) foi aplicada
+independentemente, e a precedencia do oraculo fica protegida por construcao.
+Com o fix: cargo test -p xtask --test hash_batch submodule_target_reports_nested
+-> test result: ok. 1 passed.
+
+== Teste de gitlink aninhado (RED REAL pos-review 3, commit efc431b) ==
+Teste: submodule_target_reports_nested_gitlink_target_as_inconclusive
+Variante buggy simulada: 160000 inserido em verdicts (sem `continue`), nested preenchido.
+Comando: cargo test -p xtask --test hash_batch submodule_target_reports_nested
+thread 'submodule_target_reports_nested_gitlink_target_as_inconclusive' panicked at xtask\tests\hash_batch.rs:315:5:
+assertion `left == right` failed: a nested gitlink target must not be answered Present
+  left: "present"
+ right: "inconclusive:checkout_partial"
+test result: FAILED. 0 passed; 1 failed; 5 filtered out
+
+Com o fix (continue): o teste passa -> inconclusive:checkout_partial via branch nested.
