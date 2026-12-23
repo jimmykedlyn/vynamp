@@ -931,11 +931,17 @@ pub fn batch_hash_worktree_blobs(
 /// filesystem state.
 #[derive(Default)]
 pub struct SubmoduleTargetCache {
-    // (module_path, gitlink_sha) -> map of target_path -> verdict
-    entries: std::collections::HashMap<
-        (PathBuf, String),
-        std::collections::BTreeMap<PathBuf, TargetStatus>,
-    >,
+    // (module_path, gitlink_sha) -> verified tree snapshot
+    entries: std::collections::HashMap<(PathBuf, String), VerifiedSubmoduleTree>,
+}
+
+/// One verified submodule tree: verdict per path and the nested gitlink prefixes.
+struct VerifiedSubmoduleTree {
+    // Present for every tree entry (and its directory prefixes and the root).
+    verdicts: std::collections::BTreeMap<PathBuf, TargetStatus>,
+    // Prefixes of mode-160000 entries; a target under any of them is not
+    // answerable without verifying the nested checkout.
+    nested: Vec<PathBuf>,
 }
 
 impl SubmoduleTargetCache {
@@ -971,23 +977,36 @@ pub fn submodule_target_cached(
     };
     let key = (module_path.clone(), sha.clone());
     if let Some(target_map) = cache.entries.get(&key) {
-        if let Some(status) = target_map.get(target) {
-            return status.clone();
-        }
-        // Target not in the tree: the verification happened and it was not found.
-        return TargetStatus::Missing;
+        return answer_from_map(target_map, target);
     }
     // First time we see this (checkout, gitlink): verify fully and build the map.
     let target_map = match verify_submodule_tree(root, entry, &sha) {
         Ok(map) => map,
         Err(status) => return status,
     };
-    let status = target_map
-        .get(target)
-        .cloned()
-        .unwrap_or(TargetStatus::Missing);
+    let status = answer_from_map(&target_map, target);
     cache.entries.insert(key, target_map);
     status
+}
+
+/// Answer one target from a verified tree map, reproducing the original
+/// `submodule_target` semantics for targets outside plain file paths.
+///
+/// A target inside a nested gitlink (mode 160000) leaves the answer
+/// inconclusive: the nested checkout was not verified, so neither presence
+/// nor absence is proven.
+fn answer_from_map(tree: &VerifiedSubmoduleTree, target: &Path) -> TargetStatus {
+    if let Some(status) = tree.verdicts.get(target) {
+        return status.clone();
+    }
+    if tree
+        .nested
+        .iter()
+        .any(|path| target == path || target.starts_with(path))
+    {
+        return incomplete("checkout_partial", "target is inside a nested gitlink");
+    }
+    TargetStatus::Missing
 }
 
 /// Full submodule tree verification, building a map of all targets to their verdicts.
@@ -998,7 +1017,7 @@ fn verify_submodule_tree(
     root: &Path,
     entry: &SubmoduleEntry,
     sha: &str,
-) -> Result<std::collections::BTreeMap<PathBuf, TargetStatus>, TargetStatus> {
+) -> Result<VerifiedSubmoduleTree, TargetStatus> {
     let Some(module_path) = entry.path.as_ref() else {
         return Err(incomplete(
             "gitmodules_invalid",
@@ -1006,8 +1025,6 @@ fn verify_submodule_tree(
         ));
     };
     let checkout = root.join(module_path);
-    // module_text is unused in this function but kept for parity with original
-    let _module_text = module_path.to_string_lossy().replace('\\', "/");
 
     // Validate checkout metadata (existence, type, HEAD match, not sparse, index matches tree).
     let metadata = match fs::symlink_metadata(&checkout) {
@@ -1187,29 +1204,42 @@ fn verify_submodule_tree(
         }
     }
 
-    // All paths verified; every tree entry is present, directories too.
+    // All paths verified; every tree entry is present, and so is the checkout
+    // root itself (an empty target is a link to the submodule root).
     let mut target_map = std::collections::BTreeMap::new();
+    target_map.insert(PathBuf::new(), TargetStatus::Present);
+    // Nested gitlink prefixes, gathered in the same pass that fills verdicts;
+    // a target under one of them is not answerable from this map alone.
+    let mut nested: Vec<PathBuf> = Vec::new();
     for item in &tree {
+        if item.mode == "160000" {
+            nested.push(item.path.clone());
+        }
         target_map.insert(item.path.clone(), TargetStatus::Present);
     }
-    // Also include empty directories that are prefix of some path (not needed for
-    // file targets, but harmless). A target that is a directory gets Present.
+    // Directory targets: every parent prefix of a tree entry names a directory
+    // inside the checkout, so it answers Present too. `ls-tree -r` lists files,
+    // not directories; deriving prefixes from the entries covers them without
+    // a second full sweep per file.
     for item in &tree {
         let mut prefix = item.path.as_path();
         while let Some(parent) = prefix.parent() {
-            if !parent.as_os_str().is_empty() && !target_map.contains_key(parent) {
-                // Check if there's any child under this prefix.
-                if tree
-                    .iter()
-                    .any(|i| i.path.starts_with(parent) && i.path != parent)
-                {
-                    target_map.insert(parent.to_path_buf(), TargetStatus::Present);
-                }
+            // The root is already in the map, so inserting an existing prefix
+            // means its own ancestors are covered too.
+            if parent.as_os_str().is_empty()
+                || !target_map
+                    .insert(parent.to_path_buf(), TargetStatus::Present)
+                    .is_none()
+            {
+                break;
             }
             prefix = parent;
         }
     }
-    Ok(target_map)
+    Ok(VerifiedSubmoduleTree {
+        verdicts: target_map,
+        nested,
+    })
 }
 
 /// Read the stage-0 gitlink SHA the umbrella index holds for `module_path`.
