@@ -921,16 +921,21 @@ pub fn batch_hash_worktree_blobs(
 }
 
 /// Memoized verification results for `submodule_target`, keyed by the submodule
-/// checkout path, the gitlink SHA and the target path being consulted.
+/// checkout path and the gitlink SHA being verified against.
 ///
-/// The verdict only depends on the checkout contents, the SHA and the target,
-/// all frozen for the lifetime of one gate run, so the ~162 `check-tasks`
-/// consultations of the same submodule resolve to one full verification per
-/// distinct target. Memory-scoped by design: a new gate run rebuilds it and
-/// sees fresh filesystem state.
+/// The first call for a given (checkout, gitlink) performs the full
+/// verification (tree walk, index comparison, materialization checks) and
+/// builds a map of *all* targets in that tree to their verdicts. Subsequent
+/// calls for the same gitlink only do a map lookup — no re-verification.
+/// Memory-scoped by design: a new gate run rebuilds it and sees fresh
+/// filesystem state.
 #[derive(Default)]
 pub struct SubmoduleTargetCache {
-    entries: std::collections::HashMap<(PathBuf, String, PathBuf), TargetStatus>,
+    // (module_path, gitlink_sha) -> map of target_path -> verdict
+    entries: std::collections::HashMap<
+        (PathBuf, String),
+        std::collections::BTreeMap<PathBuf, TargetStatus>,
+    >,
 }
 
 impl SubmoduleTargetCache {
@@ -939,7 +944,7 @@ impl SubmoduleTargetCache {
         Self::default()
     }
 
-    /// Number of distinct (checkout, gitlink, target) triples verified so far.
+    /// Number of distinct (checkout, gitlink) pairs verified so far.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -964,15 +969,247 @@ pub fn submodule_target_cached(
         Ok(sha) => sha,
         Err(status) => return status,
     };
-    // The target belongs in the key: an absent file and a present one under the
-    // same gitlink must not share a verdict.
-    let key = (module_path.clone(), sha, target.to_path_buf());
-    if let Some(cached) = cache.entries.get(&key) {
-        return cached.clone();
+    let key = (module_path.clone(), sha.clone());
+    if let Some(target_map) = cache.entries.get(&key) {
+        if let Some(status) = target_map.get(target) {
+            return status.clone();
+        }
+        // Target not in the tree: the verification happened and it was not found.
+        return TargetStatus::Missing;
     }
-    let status = submodule_target(root, entry, target);
-    cache.entries.insert(key, status.clone());
+    // First time we see this (checkout, gitlink): verify fully and build the map.
+    let target_map = match verify_submodule_tree(root, entry, &sha) {
+        Ok(map) => map,
+        Err(status) => return status,
+    };
+    let status = target_map
+        .get(target)
+        .cloned()
+        .unwrap_or(TargetStatus::Missing);
+    cache.entries.insert(key, target_map);
     status
+}
+
+/// Full submodule tree verification, building a map of all targets to their verdicts.
+///
+/// Returns the map on success, or an inconclusive status if the checkout cannot be
+/// verified (e.g., absent, divergent, sparse, index mismatch).
+fn verify_submodule_tree(
+    root: &Path,
+    entry: &SubmoduleEntry,
+    sha: &str,
+) -> Result<std::collections::BTreeMap<PathBuf, TargetStatus>, TargetStatus> {
+    let Some(module_path) = entry.path.as_ref() else {
+        return Err(incomplete(
+            "gitmodules_invalid",
+            format!("invalid path in section {}", entry.name),
+        ));
+    };
+    let checkout = root.join(module_path);
+    // module_text is unused in this function but kept for parity with original
+    let _module_text = module_path.to_string_lossy().replace('\\', "/");
+
+    // Validate checkout metadata (existence, type, HEAD match, not sparse, index matches tree).
+    let metadata = match fs::symlink_metadata(&checkout) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(incomplete(
+                "submodule_unavailable",
+                format!("checkout {} is absent", module_path.display()),
+            ));
+        }
+        Err(error) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("cannot inspect checkout: {error}"),
+            ));
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(incomplete(
+            "checkout_partial",
+            format!("checkout {} is not a real directory", module_path.display()),
+        ));
+    }
+    let mut children = match fs::read_dir(&checkout) {
+        Ok(children) => children,
+        Err(error) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("cannot read checkout: {error}"),
+            ));
+        }
+    };
+    match children.next() {
+        None => {
+            return Err(incomplete(
+                "submodule_unavailable",
+                format!("checkout {} is an empty placeholder", module_path.display()),
+            ));
+        }
+        Some(Err(error)) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("cannot read checkout: {error}"),
+            ));
+        }
+        Some(Ok(_)) => {}
+    }
+    if let Err(error) = validate_checkout_metadata(root, &checkout, &entry.name) {
+        return Err(incomplete(
+            "checkout_partial",
+            format!("invalid checkout metadata: {error:#}"),
+        ));
+    }
+    let head = match git_stdout(&checkout, &["rev-parse", "--verify", "HEAD^{commit}"]) {
+        Ok(value) => String::from_utf8_lossy(&value).trim().to_owned(),
+        Err(error) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("invalid checkout metadata: {error}"),
+            ));
+        }
+    };
+    if !head.eq_ignore_ascii_case(sha) {
+        return Err(incomplete(
+            "checkout_divergent",
+            format!("HEAD {head} differs from gitlink {sha}"),
+        ));
+    }
+    let top = match git_stdout(&checkout, &["rev-parse", "--show-toplevel"]) {
+        Ok(value) => String::from_utf8_lossy(&value).trim().to_owned(),
+        Err(error) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("cannot verify checkout root: {error}"),
+            ));
+        }
+    };
+    let canonical_checkout = match checkout.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("cannot resolve checkout root: {error}"),
+            ));
+        }
+    };
+    if Path::new(&top).canonicalize().ok().as_deref() != Some(canonical_checkout.as_path()) {
+        return Err(incomplete(
+            "checkout_partial",
+            "Git metadata resolves to another checkout root",
+        ));
+    }
+    let sparse = match git_output(&checkout, &["config", "--bool", "core.sparseCheckout"]) {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .eq_ignore_ascii_case("true"),
+        Ok(output) if output.status.code() == Some(1) => false,
+        Ok(output) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!(
+                    "invalid sparse-checkout metadata: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+            ));
+        }
+        Err(error) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("cannot inspect sparse-checkout metadata: {error}"),
+            ));
+        }
+    };
+    if sparse {
+        return Err(incomplete(
+            "checkout_partial",
+            "sparse checkout does not materialize the complete gitlink tree",
+        ));
+    }
+
+    // Read the gitlink tree and checkout index.
+    let tree = match git_stdout(&checkout, &["ls-tree", "-r", "-z", "--full-tree", sha])
+        .and_then(|bytes| parse_tree_entries(&bytes))
+    {
+        Ok(tree) => tree,
+        Err(error) => {
+            return Err(incomplete(
+                "gitlink_unavailable",
+                format!("cannot read gitlink tree: {error}"),
+            ));
+        }
+    };
+    let index = match git_stdout(&checkout, &["ls-files", "--stage", "-z"])
+        .and_then(|bytes| parse_index_entries(&bytes))
+    {
+        Ok(index) => index,
+        Err(error) => {
+            return Err(incomplete(
+                "checkout_partial",
+                format!("cannot verify checkout index: {error}"),
+            ));
+        }
+    };
+    let expected: std::collections::BTreeMap<_, _> = tree
+        .iter()
+        .map(|item| (item.path.clone(), (item.mode.clone(), item.oid.clone())))
+        .collect();
+    if expected != index {
+        return Err(incomplete(
+            "checkout_partial",
+            "checkout index differs from the gitlink tree",
+        ));
+    }
+
+    // Materialize every versioned file before any target is answered: a single
+    // unmaterialized path leaves the whole checkout unverified, exactly like
+    // the original per-target loop did.
+    for item in &tree {
+        if item.mode == "160000" {
+            continue;
+        }
+        let materialized = materialized_tree_entry(
+            &checkout,
+            &canonical_checkout,
+            &item.path,
+            &item.mode,
+            &item.oid,
+        );
+        if !materialized {
+            return Err(incomplete(
+                "checkout_partial",
+                format!(
+                    "versioned path {} is not safely materialized",
+                    item.path.display()
+                ),
+            ));
+        }
+    }
+
+    // All paths verified; every tree entry is present, directories too.
+    let mut target_map = std::collections::BTreeMap::new();
+    for item in &tree {
+        target_map.insert(item.path.clone(), TargetStatus::Present);
+    }
+    // Also include empty directories that are prefix of some path (not needed for
+    // file targets, but harmless). A target that is a directory gets Present.
+    for item in &tree {
+        let mut prefix = item.path.as_path();
+        while let Some(parent) = prefix.parent() {
+            if !parent.as_os_str().is_empty() && !target_map.contains_key(parent) {
+                // Check if there's any child under this prefix.
+                if tree
+                    .iter()
+                    .any(|i| i.path.starts_with(parent) && i.path != parent)
+                {
+                    target_map.insert(parent.to_path_buf(), TargetStatus::Present);
+                }
+            }
+            prefix = parent;
+        }
+    }
+    Ok(target_map)
 }
 
 /// Read the stage-0 gitlink SHA the umbrella index holds for `module_path`.

@@ -183,7 +183,10 @@ impl ModuleFixture {
 fn submodule_target_cache_reuses_verdict_and_invalidates_on_gitlink_change() {
     let fixture = ModuleFixture::new();
     let root = fixture.temp.path().to_path_buf();
-    fixture.set_gitlink(&fixture.sha_one);
+    // The checkout sits at sha_two (clone default), so pin the gitlink there to
+    // get a verifiable pair; sha_one would report checkout_divergent before any
+    // map could be built.
+    fixture.set_gitlink(&fixture.sha_two);
     let entry = ModuleFixture::entry();
     let target = Path::new("tasks/ITEM.md");
 
@@ -196,10 +199,18 @@ fn submodule_target_cache_reuses_verdict_and_invalidates_on_gitlink_change() {
         second.debug_label(),
         "second call must be served from the cache"
     );
-    assert_eq!(cache.len(), 1, "one verified pair so far");
+    assert_eq!(
+        cache.len(),
+        1,
+        "one verified (checkout, gitlink) pair so far"
+    );
 
-    // Move the gitlink: the cached verdict for the old SHA must not be reused.
-    fixture.set_gitlink(&fixture.sha_two);
+    // Move the gitlink to the other commit, and move the checkout HEAD with it,
+    // so the new pair is verifiable (a divergent pair is never cached) and must
+    // occupy a fresh cache slot.
+    fixture.set_gitlink(&fixture.sha_one);
+    let checkout = root.join("libs/decode");
+    git_text(&checkout, &["checkout", "-q", &fixture.sha_one]);
     let _third = xtask::validate::submodule_target_cached(&root, &entry, target, &mut cache);
     assert_eq!(cache.len(), 2, "a new gitlink must occupy a new cache slot");
 }
@@ -257,5 +268,7 @@ fn submodule_target_cache_distinguishes_targets_under_same_gitlink() {
         "missing",
         "an absent target must not inherit the present target's verdict"
     );
-    assert_eq!(cache.len(), 2, "each target occupies its own cache slot");
+    // Cache is per (checkout, gitlink), not per target; both calls share the
+    // same slot because they use the same gitlink.
+    assert_eq!(cache.len(), 1, "single (checkout, gitlink) pair verified");
 }
